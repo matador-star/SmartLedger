@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Card
@@ -25,10 +26,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -43,6 +49,7 @@ import com.smartledger.core.model.TransactionDirection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private val ChartColors = listOf(
     Color(0xFF1B6B4A),
@@ -214,32 +221,72 @@ private fun SimplePieChart(fractions: List<Float>, modifier: Modifier = Modifier
 }
 
 /**
- * 方法描述:单笔消费行，左滑删除
+ * 方法描述:单笔消费行，左滑后弹出删除确认再执行删除
  *
  * @throws
  * @Function:
  * @author liujunjie
- * @updateTime 2026/7/20
- * @version: v1.0.0
+ * @updateTime 2026/7/23
+ * @version: v1.0.1
  * Modification History:
  * Date         Author      Version     Description
  * -------------------------------------------------------------*
  * 2026/7/20    liujunjie   v1.0.0      新增组件
+ * 2026/7/23    liujunjie   v1.0.1      左滑删除增加确认弹窗
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Unit) {
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = {
             if (it == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
+                showDeleteConfirm = true
+                false
             } else {
                 false
             }
         }
     )
     val timeText = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(expense.transactionTime))
+    val amountText = if (expense.direction == TransactionDirection.INCOME) {
+        "+${MoneyUtils.formatYuan(expense.amountFen)}"
+    } else {
+        "-${MoneyUtils.formatYuan(expense.amountFen)}"
+    }
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteConfirm = false
+                scope.launch { dismissState.reset() }
+            },
+            title = { Text("确认删除") },
+            text = {
+                Text("确定删除「${expense.merchant}」这笔 $amountText 账单吗？删除后无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("删除")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch { dismissState.reset() }
+                    }
+                ) {
+                    Text("取消")
+                }
+            }
+        )
+    }
     SwipeToDismissBox(state = dismissState, backgroundContent = {}) {
         Card(
             modifier = Modifier
@@ -264,11 +311,7 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
                     )
                 }
                 Text(
-                    text = if (expense.direction == TransactionDirection.INCOME) {
-                        "+${MoneyUtils.formatYuan(expense.amountFen)}"
-                    } else {
-                        "-${MoneyUtils.formatYuan(expense.amountFen)}"
-                    },
+                    text = amountText,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (expense.direction == TransactionDirection.INCOME) {
                         Color(0xFF1B6B4A)
