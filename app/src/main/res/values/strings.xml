@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">智能记账</string>
+    <string name="accessibility_service_description">读取微信/支付宝/云闪付等支付成功页文字，辅助自动记账（不截图）</string>
+</resources>

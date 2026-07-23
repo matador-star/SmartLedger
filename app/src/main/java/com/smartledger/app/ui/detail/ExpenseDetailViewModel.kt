@@ -1,0 +1,250 @@
+package com.smartledger.app.ui.detail
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.database.CatalogRepository
+import com.smartledger.core.database.ExpenseRepository
+import com.smartledger.core.database.entity.PaymentSourceEntity
+import com.smartledger.core.model.Category
+import com.smartledger.core.model.Expense
+import com.smartledger.core.model.PayMethod
+import com.smartledger.core.model.TransactionDirection
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import javax.inject.Inject
+
+data class ExpenseDetailUiState(
+    val expense: Expense? = null,
+    val categories: List<Category> = emptyList(),
+    val paymentSources: List<PaymentSourceEntity> = emptyList(),
+    val amountYuan: String = "",
+    val merchant: String = "",
+    val productName: String = "",
+    val dateText: String = "",
+    val timeOfDayText: String = "",
+    val hour: Int = 12,
+    val minute: Int = 0,
+    val transactionTime: Long = System.currentTimeMillis(),
+    val categoryId: String = "other",
+    val payMethod: PayMethod = PayMethod.CASH,
+    val payMethodId: String = PayMethod.CASH.name,
+    val payMethodLabel: String = PayMethod.CASH.label,
+    val direction: TransactionDirection = TransactionDirection.EXPENSE,
+    val note: String = "",
+    val message: String = "",
+    val saved: Boolean = false,
+    val deleted: Boolean = false
+)
+
+/**
+ * 方法描述:账单明细 ViewModel
+ *
+ * @throws
+ * @Function:
+ * @author liujunjie
+ * @updateTime 2026/7/22
+ * @version: v1.4.0
+ * Modification History:
+ * Date         Author      Version     Description
+ * -------------------------------------------------------------*
+ * 2026/7/22    liujunjie   v1.4.0      日期时间选择与支付方式回显
+ */
+@HiltViewModel
+class ExpenseDetailViewModel @Inject constructor(
+    private val repository: ExpenseRepository,
+    private val catalogRepository: CatalogRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(ExpenseDetailUiState())
+    val uiState: StateFlow<ExpenseDetailUiState> = _uiState.asStateFlow()
+    private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    /**
+     * 方法描述:加载账单到编辑表单
+     *
+     * @throws
+     * @Function:
+     * @author liujunjie
+     * @updateTime 2026/7/22
+     * @version: v1.4.0
+     * Modification History:
+     * Date         Author      Version     Description
+     * -------------------------------------------------------------*
+     * 2026/7/22    liujunjie   v1.4.0      更新方法
+     */
+    fun load(expenseId: String) {
+        viewModelScope.launch {
+            val categories = catalogRepository.observeCategories().first()
+            val pays = catalogRepository.observePaymentSources().first()
+            val expense = repository.getExpenseById(expenseId)
+            val t = expense?.transactionTime ?: System.currentTimeMillis()
+            val cal = Calendar.getInstance().apply { timeInMillis = t }
+            _uiState.update {
+                it.copy(
+                    expense = expense,
+                    categories = categories,
+                    paymentSources = pays,
+                    amountYuan = expense?.let { e -> MoneyUtils.fenToYuanText(e.amountFen) }.orEmpty(),
+                    merchant = expense?.merchant.orEmpty(),
+                    productName = expense?.productName.orEmpty(),
+                    dateText = dateFmt.format(Date(t)),
+                    timeOfDayText = timeFmt.format(Date(t)),
+                    hour = cal.get(Calendar.HOUR_OF_DAY),
+                    minute = cal.get(Calendar.MINUTE),
+                    transactionTime = t,
+                    categoryId = expense?.categoryId ?: "other",
+                    payMethod = expense?.payMethod ?: PayMethod.CASH,
+                    payMethodId = expense?.payMethodId ?: PayMethod.CASH.name,
+                    payMethodLabel = expense?.payMethodLabel ?: PayMethod.CASH.label,
+                    direction = expense?.direction ?: TransactionDirection.EXPENSE,
+                    note = expense?.note.orEmpty()
+                )
+            }
+        }
+    }
+
+    fun onAmountChange(value: String) {
+        _uiState.update { it.copy(amountYuan = value.filter { ch -> ch.isDigit() || ch == '.' }) }
+    }
+
+    fun onMerchantChange(value: String) = _uiState.update { it.copy(merchant = value) }
+    fun onProductChange(value: String) = _uiState.update { it.copy(productName = value) }
+    fun onNoteChange(value: String) = _uiState.update { it.copy(note = value) }
+    fun onCategoryChange(categoryId: String) = _uiState.update { it.copy(categoryId = categoryId) }
+    fun onDirectionChange(direction: TransactionDirection) =
+        _uiState.update { it.copy(direction = direction) }
+
+    fun onPaymentSourceChange(sourceId: String, sourceName: String) {
+        _uiState.update {
+            it.copy(
+                payMethodId = sourceId,
+                payMethodLabel = sourceName,
+                payMethod = catalogRepository.toPayMethod(sourceId)
+            )
+        }
+    }
+
+    /**
+     * 方法描述:更新日期（保留原时分）
+     *
+     * @throws
+     * @Function:
+     * @author liujunjie
+     * @updateTime 2026/7/22
+     * @version: v1.4.0
+     * Modification History:
+     * Date         Author      Version     Description
+     * -------------------------------------------------------------*
+     * 2026/7/22    liujunjie   v1.4.0      新增方法
+     */
+    fun onDatePicked(millis: Long) {
+        val cal = Calendar.getInstance().apply { timeInMillis = _uiState.value.transactionTime }
+        val picked = Calendar.getInstance().apply { timeInMillis = millis }
+        cal.set(Calendar.YEAR, picked.get(Calendar.YEAR))
+        cal.set(Calendar.MONTH, picked.get(Calendar.MONTH))
+        cal.set(Calendar.DAY_OF_MONTH, picked.get(Calendar.DAY_OF_MONTH))
+        val t = cal.timeInMillis
+        _uiState.update {
+            it.copy(
+                transactionTime = t,
+                dateText = dateFmt.format(Date(t))
+            )
+        }
+    }
+
+    /**
+     * 方法描述:更新时分（保留原日期）
+     *
+     * @throws
+     * @Function:
+     * @author liujunjie
+     * @updateTime 2026/7/22
+     * @version: v1.4.0
+     * Modification History:
+     * Date         Author      Version     Description
+     * -------------------------------------------------------------*
+     * 2026/7/22    liujunjie   v1.4.0      新增方法
+     */
+    fun onTimePicked(hour: Int, minute: Int) {
+        val cal = Calendar.getInstance().apply { timeInMillis = _uiState.value.transactionTime }
+        cal.set(Calendar.HOUR_OF_DAY, hour)
+        cal.set(Calendar.MINUTE, minute)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val t = cal.timeInMillis
+        _uiState.update {
+            it.copy(
+                transactionTime = t,
+                hour = hour,
+                minute = minute,
+                timeOfDayText = timeFmt.format(Date(t))
+            )
+        }
+    }
+
+    /**
+     * 方法描述:保存编辑后的账单
+     *
+     * @throws
+     * @Function:
+     * @author liujunjie
+     * @updateTime 2026/7/22
+     * @version: v1.4.0
+     * Modification History:
+     * Date         Author      Version     Description
+     * -------------------------------------------------------------*
+     * 2026/7/22    liujunjie   v1.4.0      保存支付方式标签
+     */
+    fun save() {
+        val current = _uiState.value
+        val id = current.expense?.id ?: return
+        viewModelScope.launch {
+            try {
+                val fen = MoneyUtils.yuanToFen(current.amountYuan)
+                require(fen > 0) { "金额必须大于 0" }
+                require(current.merchant.isNotBlank()) { "商户不能为空" }
+                repository.updateExpense(
+                    id = id,
+                    amountFen = fen,
+                    merchant = current.merchant,
+                    categoryId = current.categoryId,
+                    payMethod = current.payMethod,
+                    note = current.note,
+                    transactionTime = current.transactionTime,
+                    direction = current.direction,
+                    productName = current.productName,
+                    payMethodId = current.payMethodId,
+                    payMethodLabel = current.payMethodLabel
+                )
+                _uiState.update {
+                    it.copy(
+                        expense = repository.getExpenseById(id),
+                        message = "已保存",
+                        saved = true
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(message = e.message ?: "保存失败") }
+            }
+        }
+    }
+
+    fun delete() {
+        val id = _uiState.value.expense?.id ?: return
+        viewModelScope.launch {
+            repository.deleteExpense(id)
+            _uiState.update { it.copy(deleted = true) }
+        }
+    }
+}

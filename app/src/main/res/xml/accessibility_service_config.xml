@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="300"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.sankuai.meituan,com.sankuai.meituan.takeoutnew,com.jingdong.app.mall,com.jd.jrapp,com.unionpay,com.ss.android.ugc.aweme,com.ss.android.ugc.aweme.lite,com.xunmeng.pinduoduo,com.taobao.taobao,com.tmall.wireless,me.ele,com.dianping.v1,com.tencent.mobileqq,com.smile.gifmaker,com.kuaishou.nebula,com.achievo.vipshop,com.baidu.wallet,com.huawei.wallet,com.mipay.wallet,cmb.pb,com.cmbchina.ccd.pluto.cmbActivity,com.icbc,com.android.bankabc,com.chinamworld.bocmbci,com.chinamworld.main,com.ccb.longjiLife,com.bankcomm.Bankcomm,com.yitong.mbank.psbc,cn.com.spdb.mobilebank.per,com.pingan.paces.ccms,com.ecitic.bank.mobile,cn.com.cmbc.newmbank,com.cib.cibmb,com.cebbank.mobile.cemb,com.csii.zgbank"
+    android:settingsActivity="com.smartledger.app.MainActivity" />

@@ -1,0 +1,31 @@
+package com.smartledger.core.model
+
+/**
+ * 方法描述:解析后的待入库账单（金额单位：分）
+ *
+ * @throws
+ * @Function:
+ * @author liujunjie
+ * @updateTime 2026/7/22
+ * @version: v1.3.0
+ * Modification History:
+ * Date         Author      Version     Description
+ * -------------------------------------------------------------*
+ * 2026/7/20    liujunjie   v1.0.0      新增模型
+ * 2026/7/22    liujunjie   v1.2.0      增加交易方向
+ * 2026/7/22    liujunjie   v1.3.0      增加商品信息
+ */
+data class ParsedExpense(
+    val amountFen: Long,
+    val merchant: String,
+    val productName: String = "",
+    val payMethod: PayMethod,
+    val source: ExpenseSource,
+    val direction: TransactionDirection = TransactionDirection.EXPENSE,
+    val transactionTime: Long,
+    val confidence: Int,
+    val rawData: String,
+    val externalTxnId: String? = null,
+    val categoryHint: String? = null,
+    val note: String = ""
+)

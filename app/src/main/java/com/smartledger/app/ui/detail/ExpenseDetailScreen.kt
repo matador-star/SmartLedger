@@ -1,0 +1,316 @@
+package com.smartledger.app.ui.detail
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smartledger.core.model.TransactionDirection
+
+/**
+ * 方法描述:账单明细页（金额强调、商品、日期时间选择、分类/支付下拉）
+ *
+ * @throws
+ * @Function:
+ * @author liujunjie
+ * @updateTime 2026/7/22
+ * @version: v1.4.0
+ * Modification History:
+ * Date         Author      Version     Description
+ * -------------------------------------------------------------*
+ * 2026/7/20    liujunjie   v1.0.0      新增页面
+ * 2026/7/22    liujunjie   v1.4.0      重做明细交互与时间选择
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ExpenseDetailScreen(
+    expenseId: String,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+    viewModel: ExpenseDetailViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var catExpanded by remember { mutableStateOf(false) }
+    var payExpanded by remember { mutableStateOf(false) }
+    var showDate by remember { mutableStateOf(false) }
+    var showTime by remember { mutableStateOf(false) }
+
+    LaunchedEffect(expenseId) { viewModel.load(expenseId) }
+    LaunchedEffect(state.deleted) { if (state.deleted) onBack() }
+    LaunchedEffect(state.saved) { if (state.saved) onSaved() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("账单明细") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        val loading = state.expense == null && !state.deleted
+        if (loading) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(16.dp)
+            ) {
+                Text("加载中…")
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        state.merchant.ifBlank { "未知商户" },
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text("${state.payMethodLabel} · 已入账", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(12.dp))
+                    Text("金额", style = MaterialTheme.typography.labelLarge)
+                    OutlinedTextField(
+                        value = state.amountYuan,
+                        onValueChange = viewModel::onAmountChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        prefix = { Text("¥ ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.headlineMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TransactionDirection.entries.forEach { d ->
+                            FilterChip(
+                                selected = state.direction == d,
+                                onClick = { viewModel.onDirectionChange(d) },
+                                label = { Text(d.label) }
+                            )
+                        }
+                    }
+                }
+
+                Text("交易凭证", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = state.merchant,
+                    onValueChange = viewModel::onMerchantChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("商户（收款方 / 商家）") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = state.productName,
+                    onValueChange = viewModel::onProductChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("商品 / 服务（可选）") },
+                    singleLine = true
+                )
+                if (state.productName.isBlank()) {
+                    Text(
+                        "未识别到购买内容，补充后可获得更准确的统计",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showDate = true },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("日期 ${state.dateText}") }
+                    OutlinedButton(
+                        onClick = { showTime = true },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("时间 ${state.timeOfDayText}") }
+                }
+
+                Text("分类与支付", style = MaterialTheme.typography.titleMedium)
+                val catLabel =
+                    state.categories.firstOrNull { it.id == state.categoryId }?.name ?: "分类"
+                ExposedDropdownMenuBox(
+                    expanded = catExpanded,
+                    onExpandedChange = { catExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = catLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("分类") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(catExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = catExpanded,
+                        onDismissRequest = { catExpanded = false }
+                    ) {
+                        state.categories.forEach { c ->
+                            DropdownMenuItem(
+                                text = { Text(c.name) },
+                                onClick = {
+                                    viewModel.onCategoryChange(c.id)
+                                    catExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                ExposedDropdownMenuBox(
+                    expanded = payExpanded,
+                    onExpandedChange = { payExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = state.payMethodLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("支付方式") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(payExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = payExpanded,
+                        onDismissRequest = { payExpanded = false }
+                    ) {
+                        state.paymentSources.filter { it.enabled }.forEach { p ->
+                            DropdownMenuItem(
+                                text = { Text(p.name) },
+                                onClick = {
+                                    viewModel.onPaymentSourceChange(p.id, p.name)
+                                    payExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = state.note,
+                    onValueChange = viewModel::onNoteChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("备注") },
+                    minLines = 2
+                )
+                if (state.message.isNotBlank()) {
+                    Text(state.message, color = MaterialTheme.colorScheme.primary)
+                }
+                Button(onClick = viewModel::save, modifier = Modifier.fillMaxWidth()) {
+                    Text("保存并返回首页")
+                }
+                Button(
+                    onClick = viewModel::delete,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                ) { Text("删除此笔") }
+                Spacer(Modifier.height(28.dp))
+            }
+        }
+    }
+
+    if (showDate) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = state.transactionTime)
+        DatePickerDialog(
+            onDismissRequest = { showDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    picker.selectedDateMillis?.let(viewModel::onDatePicked)
+                    showDate = false
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDate = false }) { Text("取消") }
+            }
+        ) { DatePicker(state = picker) }
+    }
+    if (showTime) {
+        val tp = rememberTimePickerState(
+            initialHour = state.hour,
+            initialMinute = state.minute,
+            is24Hour = true
+        )
+        Dialog(onDismissRequest = { showTime = false }) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("选择时间", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                TimePicker(state = tp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showTime = false }) { Text("取消") }
+                    TextButton(onClick = {
+                        viewModel.onTimePicked(tp.hour, tp.minute)
+                        showTime = false
+                    }) { Text("确定") }
+                }
+            }
+        }
+    }
+}
