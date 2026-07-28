@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartledger.core.common.money.MoneyUtils
 import com.smartledger.core.database.ExpenseRepository
+import com.smartledger.core.database.CatalogRepository
+import com.smartledger.core.database.entity.PaymentSourceEntity
 import com.smartledger.core.model.Category
 import com.smartledger.core.model.PayMethod
 import com.smartledger.core.model.TransactionDirection
@@ -35,6 +37,8 @@ data class AddExpenseForm(
     val merchant: String = "",
     val categoryId: String = "food",
     val payMethod: PayMethod = PayMethod.CASH,
+    val payMethodId: String = PayMethod.CASH.name,
+    val payMethodLabel: String = PayMethod.CASH.label,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
     val note: String = "",
     val error: String? = null,
@@ -56,10 +60,14 @@ data class AddExpenseForm(
  */
 @HiltViewModel
 class AddExpenseViewModel @Inject constructor(
-    private val repository: ExpenseRepository
+    private val repository: ExpenseRepository,
+    private val catalogRepository: CatalogRepository
 ) : ViewModel() {
 
     val categories: StateFlow<List<Category>> = repository.observeCategories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val paymentSources: StateFlow<List<PaymentSourceEntity>> = catalogRepository.observePaymentSources()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _form = MutableStateFlow(AddExpenseForm())
@@ -129,8 +137,14 @@ class AddExpenseViewModel @Inject constructor(
      * -------------------------------------------------------------*
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
-    fun onPayMethodChange(method: PayMethod) {
-        _form.update { it.copy(payMethod = method) }
+    fun onPaymentSourceChange(source: PaymentSourceEntity) {
+        _form.update {
+            it.copy(
+                payMethod = catalogRepository.toPayMethod(source.id),
+                payMethodId = source.id,
+                payMethodLabel = source.name
+            )
+        }
     }
 
     /**
@@ -167,6 +181,22 @@ class AddExpenseViewModel @Inject constructor(
         _form.update { it.copy(note = value) }
     }
 
+    fun addCategory(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addCategory(name) }
+                .onSuccess { category -> _form.update { it.copy(categoryId = category.id) } }
+                .onFailure { error -> _form.update { it.copy(error = error.message ?: "新增分类失败") } }
+        }
+    }
+
+    fun addPaymentSource(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addPaymentSource(name) }
+                .onSuccess(::onPaymentSourceChange)
+                .onFailure { error -> _form.update { it.copy(error = error.message ?: "新增支付方式失败") } }
+        }
+    }
+
     /**
      * 方法描述:校验并保存手动记账（元转分入库）
      *
@@ -192,6 +222,8 @@ class AddExpenseViewModel @Inject constructor(
                     merchant = current.merchant,
                     categoryId = current.categoryId,
                     payMethod = current.payMethod,
+                    payMethodId = current.payMethodId,
+                    payMethodLabel = current.payMethodLabel,
                     note = current.note,
                     direction = current.direction
                 )

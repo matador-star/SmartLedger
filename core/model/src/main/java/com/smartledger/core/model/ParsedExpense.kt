@@ -20,6 +20,9 @@ data class ParsedExpense(
     val merchant: String,
     val productName: String = "",
     val payMethod: PayMethod,
+    /** 保留用户从可配置支付方式中选中的原始 ID 与显示名。 */
+    val payMethodId: String = payMethod.name,
+    val payMethodLabel: String = payMethod.label,
     val source: ExpenseSource,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
     val transactionTime: Long,

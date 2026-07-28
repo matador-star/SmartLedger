@@ -17,6 +17,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -26,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +84,8 @@ fun ExpenseDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var catExpanded by remember { mutableStateOf(false) }
     var payExpanded by remember { mutableStateOf(false) }
+    var showNewCategory by remember { mutableStateOf(false) }
+    var showNewPayment by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
 
@@ -220,6 +225,15 @@ fun ExpenseDetailScreen(
                                 }
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("新增分类") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            onClick = {
+                                catExpanded = false
+                                showNewCategory = true
+                            }
+                        )
                     }
                 }
                 ExposedDropdownMenuBox(
@@ -238,7 +252,8 @@ fun ExpenseDetailScreen(
                         expanded = payExpanded,
                         onDismissRequest = { payExpanded = false }
                     ) {
-                        state.paymentSources.filter { it.enabled }.forEach { p ->
+                        // 已配置的支付方式即为可用项，不再提供“关闭但仍保留”的状态。
+                        state.paymentSources.forEach { p ->
                             DropdownMenuItem(
                                 text = { Text(p.name) },
                                 onClick = {
@@ -247,6 +262,15 @@ fun ExpenseDetailScreen(
                                 }
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("新增支付方式") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            onClick = {
+                                payExpanded = false
+                                showNewPayment = true
+                            }
+                        )
                     }
                 }
                 OutlinedTextField(
@@ -317,4 +341,53 @@ fun ExpenseDetailScreen(
             }
         }
     }
+
+    if (showNewCategory) {
+        DetailNewCatalogDialog(
+            title = "新增分类",
+            label = "分类名称",
+            onDismiss = { showNewCategory = false },
+            onConfirm = {
+                viewModel.addCategory(it)
+                showNewCategory = false
+            }
+        )
+    }
+    if (showNewPayment) {
+        DetailNewCatalogDialog(
+            title = "新增支付方式",
+            label = "支付方式名称",
+            onDismiss = { showNewPayment = false },
+            onConfirm = {
+                viewModel.addPaymentSource(it)
+                showNewPayment = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun DetailNewCatalogDialog(
+    title: String,
+    label: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(label) },
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

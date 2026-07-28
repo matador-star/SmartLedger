@@ -166,6 +166,8 @@ class ExpenseRepository @Inject constructor(
         merchant: String,
         categoryId: String,
         payMethod: PayMethod,
+        payMethodId: String = payMethod.name,
+        payMethodLabel: String = payMethod.label,
         note: String,
         transactionTime: Long = System.currentTimeMillis(),
         direction: TransactionDirection = TransactionDirection.EXPENSE,
@@ -179,6 +181,8 @@ class ExpenseRepository @Inject constructor(
             productName = productName.trim(),
             categoryId = categoryId,
             payMethod = payMethod,
+            payMethodId = payMethodId,
+            payMethodLabel = payMethodLabel,
             source = ExpenseSource.MANUAL,
             direction = direction,
             transactionTime = transactionTime,
@@ -288,7 +292,8 @@ class ExpenseRepository @Inject constructor(
 
     suspend fun ingestParsedExpense(
         parsed: ParsedExpense,
-        existingRawId: String? = null
+        existingRawId: String? = null,
+        categoryOverrideId: String? = null
     ): String {
         val rawId = existingRawId ?: run {
             val id = UUID.randomUUID().toString()
@@ -304,7 +309,8 @@ class ExpenseRepository @Inject constructor(
             )
             id
         }
-        val categoryId = categoryResolver.resolveCategory(parsed.merchant, parsed.categoryHint)
+        val categoryId = categoryOverrideId
+            ?: categoryResolver.resolveCategory(parsed.merchant, parsed.categoryHint)
         val dedup = deduplicationHandler.deduplicate(
             parsed = parsed,
             categoryId = categoryId,

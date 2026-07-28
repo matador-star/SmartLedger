@@ -52,18 +52,18 @@ class CatalogRepository @Inject constructor(
      * -------------------------------------------------------------*
      * 2026/7/22    liujunjie   v1.3.0      新增方法
      */
-    suspend fun addCategory(name: String) {
+    suspend fun addCategory(name: String): Category {
         val trimmed = name.trim()
         require(trimmed.isNotBlank()) { "分类名不能为空" }
-        categoryDao.upsert(
-            CategoryEntity(
-                id = "user_${UUID.randomUUID()}",
-                name = trimmed,
-                icon = "label",
-                sortOrder = 900,
-                isSystem = false
-            )
+        val category = CategoryEntity(
+            id = "user_${UUID.randomUUID()}",
+            name = trimmed,
+            icon = "label",
+            sortOrder = 900,
+            isSystem = false
         )
+        categoryDao.upsert(category)
+        return EntityMapper.toDomain(category)
     }
 
     suspend fun deleteCategory(id: String) {
@@ -83,17 +83,17 @@ class CatalogRepository @Inject constructor(
      * -------------------------------------------------------------*
      * 2026/7/22    liujunjie   v1.3.0      新增方法
      */
-    suspend fun addPaymentSource(name: String) {
+    suspend fun addPaymentSource(name: String): PaymentSourceEntity {
         val trimmed = name.trim()
         require(trimmed.isNotBlank()) { "支付方式不能为空" }
-        paymentSourceDao.upsert(
-            PaymentSourceEntity(
-                id = "custom_${UUID.randomUUID()}",
-                name = trimmed,
-                enabled = true,
-                priority = 800
-            )
+        val source = PaymentSourceEntity(
+            id = "custom_${UUID.randomUUID()}",
+            name = trimmed,
+            enabled = true,
+            priority = 800
         )
+        paymentSourceDao.upsert(source)
+        return source
     }
 
     suspend fun setPaymentSourceEnabled(id: String, enabled: Boolean, name: String, priority: Int) {

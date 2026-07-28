@@ -11,7 +11,10 @@ import com.smartledger.app.ocr.RuleBasedReceiptParser
 import com.smartledger.app.settings.ParseStrategy
 import com.smartledger.app.settings.ParseStrategySettings
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.database.CatalogRepository
 import com.smartledger.core.database.ExpenseRepository
+import com.smartledger.core.database.entity.PaymentSourceEntity
+import com.smartledger.core.model.Category
 import com.smartledger.core.model.ExpenseSource
 import com.smartledger.core.model.ParsedExpense
 import com.smartledger.core.model.PayMethod
@@ -39,6 +42,11 @@ data class ImportUiState(
     val productName: String = "",
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
     val payMethod: PayMethod = PayMethod.OTHER,
+    val payMethodId: String = PayMethod.OTHER.name,
+    val payMethodLabel: String = PayMethod.OTHER.label,
+    val categoryId: String = "other",
+    val categories: List<Category> = emptyList(),
+    val paymentSources: List<PaymentSourceEntity> = emptyList(),
     val note: String = "",
     val confidence: Int = 0,
     val loading: Boolean = false,
@@ -69,7 +77,8 @@ class ImportReceiptViewModel @Inject constructor(
     private val llmClient: LlmReceiptClient,
     private val llmSettings: LlmSettings,
     private val parseStrategySettings: ParseStrategySettings,
-    private val repository: ExpenseRepository
+    private val repository: ExpenseRepository,
+    private val catalogRepository: CatalogRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -86,6 +95,19 @@ class ImportReceiptViewModel @Inject constructor(
     private var lastBitmap: Bitmap? = null
     private var lastParsed: ParsedExpense? = null
     private var lastParsedList: List<ParsedExpense> = emptyList()
+
+    init {
+        viewModelScope.launch {
+            catalogRepository.observeCategories().collect { categories ->
+                _uiState.update { it.copy(categories = categories) }
+            }
+        }
+        viewModelScope.launch {
+            catalogRepository.observePaymentSources().collect { sources ->
+                _uiState.update { it.copy(paymentSources = sources) }
+            }
+        }
+    }
 
     fun setMode(mode: ImportParseMode) {
         _uiState.update { it.copy(mode = mode, message = "") }
@@ -162,6 +184,8 @@ class ImportReceiptViewModel @Inject constructor(
                 productName = parsed.productName,
                 direction = parsed.direction,
                 payMethod = parsed.payMethod,
+                payMethodId = parsed.payMethodId,
+                payMethodLabel = parsed.payMethodLabel,
                 note = parsed.note,
                 confidence = parsed.confidence,
                 multiCount = count,
@@ -194,8 +218,34 @@ class ImportReceiptViewModel @Inject constructor(
         _uiState.update { it.copy(direction = d) }
     }
 
-    fun onPayMethodChange(m: PayMethod) {
-        _uiState.update { it.copy(payMethod = m) }
+    fun onCategoryChange(categoryId: String) {
+        _uiState.update { it.copy(categoryId = categoryId) }
+    }
+
+    fun onPaymentSourceChange(source: PaymentSourceEntity) {
+        _uiState.update {
+            it.copy(
+                payMethod = catalogRepository.toPayMethod(source.id),
+                payMethodId = source.id,
+                payMethodLabel = source.name
+            )
+        }
+    }
+
+    fun addCategory(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addCategory(name) }
+                .onSuccess { category -> onCategoryChange(category.id) }
+                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增分类失败") } }
+        }
+    }
+
+    fun addPaymentSource(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addPaymentSource(name) }
+                .onSuccess(::onPaymentSourceChange)
+                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增支付方式失败") } }
+        }
     }
 
     /**
@@ -229,6 +279,8 @@ class ImportReceiptViewModel @Inject constructor(
                     merchant = s.merchant,
                     productName = s.productName,
                     payMethod = s.payMethod,
+                    payMethodId = s.payMethodId,
+                    payMethodLabel = s.payMethodLabel,
                     source = source,
                     direction = s.direction,
                     transactionTime = System.currentTimeMillis(),
@@ -241,11 +293,22 @@ class ImportReceiptViewModel @Inject constructor(
                     productName = s.productName.trim(),
                     direction = s.direction,
                     payMethod = s.payMethod,
+                    payMethodId = s.payMethodId,
+                    payMethodLabel = s.payMethodLabel,
                     note = s.note.trim(),
                     confidence = 100
                 )
-                repository.ingestParsedExpense(first)
-                lastParsedList.drop(1).forEach { repository.ingestParsedExpense(it) }
+                repository.ingestParsedExpense(first, categoryOverrideId = s.categoryId)
+                lastParsedList.drop(1).forEach { parsed ->
+                    repository.ingestParsedExpense(
+                        parsed.copy(
+                            payMethod = s.payMethod,
+                            payMethodId = s.payMethodId,
+                            payMethodLabel = s.payMethodLabel
+                        ),
+                        categoryOverrideId = s.categoryId
+                    )
+                }
                 _uiState.update { it.copy(saved = true, message = "已保存 ${s.multiCount} 笔") }
             } catch (e: Exception) {
                 _uiState.update { it.copy(message = e.message ?: "保存失败") }

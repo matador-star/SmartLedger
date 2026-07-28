@@ -225,10 +225,20 @@ class TransactionCorrelationCoordinator @Inject constructor(
         .put("raw", c.parsed.rawData).put("externalId", c.parsed.externalTxnId).put("category", c.parsed.categoryHint).put("note", c.parsed.note)
     private fun decode(o: JSONObject): PendingCapture = PendingCapture(
         o.getString("id"), o.getString("rawId"), o.getString("pkg"), o.getString("sourceKey"), o.getLong("capturedAt"),
-        ParsedExpense(o.getLong("amount"), o.getString("merchant"), o.optString("product"), PayMethod.valueOf(o.getString("pay")),
-            ExpenseSource.valueOf(o.getString("source")), TransactionDirection.valueOf(o.getString("direction")), o.getLong("time"),
-            o.getInt("confidence"), o.optString("raw"), o.optString("externalId").ifBlank { null },
-            o.optString("category").ifBlank { null }, o.optString("note"))
+        ParsedExpense(
+            amountFen = o.getLong("amount"),
+            merchant = o.getString("merchant"),
+            productName = o.optString("product"),
+            payMethod = PayMethod.valueOf(o.getString("pay")),
+            source = ExpenseSource.valueOf(o.getString("source")),
+            direction = TransactionDirection.valueOf(o.getString("direction")),
+            transactionTime = o.getLong("time"),
+            confidence = o.getInt("confidence"),
+            rawData = o.optString("raw"),
+            externalTxnId = o.optString("externalId").ifBlank { null },
+            categoryHint = o.optString("category").ifBlank { null },
+            note = o.optString("note")
+        )
     )
     private fun workName(id: String) = "pending_expense_$id"
 }

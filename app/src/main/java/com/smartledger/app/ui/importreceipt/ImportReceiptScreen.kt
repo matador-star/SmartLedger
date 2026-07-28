@@ -20,20 +20,30 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -41,7 +51,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.smartledger.core.model.PayMethod
 import com.smartledger.core.model.TransactionDirection
 
 /**
@@ -67,6 +76,10 @@ fun ImportReceiptScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var categoryExpanded by remember { mutableStateOf(false) }
+    var paymentExpanded by remember { mutableStateOf(false) }
+    var showNewCategory by remember { mutableStateOf(false) }
+    var showNewPayment by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.saved) {
         if (state.saved) onDone()
@@ -176,13 +189,76 @@ fun ImportReceiptScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
-            Text("支付方式", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PayMethod.entries.forEach { m ->
-                    FilterChip(
-                        selected = state.payMethod == m,
-                        onClick = { viewModel.onPayMethodChange(m) },
-                        label = { Text(m.label) }
+            val categoryLabel = state.categories.firstOrNull { it.id == state.categoryId }?.name ?: "请选择分类"
+            ExposedDropdownMenuBox(
+                expanded = categoryExpanded,
+                onExpandedChange = { categoryExpanded = it }
+            ) {
+                OutlinedTextField(
+                    value = categoryLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("分类") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(categoryExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = categoryExpanded,
+                    onDismissRequest = { categoryExpanded = false }
+                ) {
+                    state.categories.forEach { category ->
+                        DropdownMenuItem(
+                            text = { Text(category.name) },
+                            onClick = {
+                                viewModel.onCategoryChange(category.id)
+                                categoryExpanded = false
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("新增分类") },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        onClick = {
+                            categoryExpanded = false
+                            showNewCategory = true
+                        }
+                    )
+                }
+            }
+            ExposedDropdownMenuBox(
+                expanded = paymentExpanded,
+                onExpandedChange = { paymentExpanded = it }
+            ) {
+                OutlinedTextField(
+                    value = state.payMethodLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("支付方式") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(paymentExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = paymentExpanded,
+                    onDismissRequest = { paymentExpanded = false }
+                ) {
+                    state.paymentSources.forEach { source ->
+                        DropdownMenuItem(
+                            text = { Text(source.name) },
+                            onClick = {
+                                viewModel.onPaymentSourceChange(source)
+                                paymentExpanded = false
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("新增支付方式") },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        onClick = {
+                            paymentExpanded = false
+                            showNewPayment = true
+                        }
                     )
                 }
             }
@@ -208,4 +284,53 @@ fun ImportReceiptScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    if (showNewCategory) {
+        ImportNewCatalogDialog(
+            title = "新增分类",
+            label = "分类名称",
+            onDismiss = { showNewCategory = false },
+            onConfirm = {
+                viewModel.addCategory(it)
+                showNewCategory = false
+            }
+        )
+    }
+    if (showNewPayment) {
+        ImportNewCatalogDialog(
+            title = "新增支付方式",
+            label = "支付方式名称",
+            onDismiss = { showNewPayment = false },
+            onConfirm = {
+                viewModel.addPaymentSource(it)
+                showNewPayment = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ImportNewCatalogDialog(
+    title: String,
+    label: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(label) },
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

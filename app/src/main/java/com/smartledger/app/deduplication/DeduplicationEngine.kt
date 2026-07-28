@@ -98,9 +98,13 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
             } else {
                 existing.categoryId
             },
-            payMethod = if (keepIncoming) incoming.payMethod.name else existing.payMethod,
+            payMethod = if (keepIncoming) {
+                incoming.payMethodId.ifBlank { incoming.payMethod.name }
+            } else {
+                existing.payMethod
+            },
             payMethodLabel = if (keepIncoming) {
-                incoming.payMethod.label
+                incoming.payMethodLabel.ifBlank { incoming.payMethod.label }
             } else {
                 existing.payMethodLabel.ifBlank { incoming.payMethod.label }
             },
@@ -142,8 +146,8 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
             merchant = parsed.merchant.trim(),
             productName = parsed.productName.trim(),
             categoryId = categoryId,
-            payMethod = parsed.payMethod.name,
-            payMethodLabel = parsed.payMethod.label,
+            payMethod = parsed.payMethodId.ifBlank { parsed.payMethod.name },
+            payMethodLabel = parsed.payMethodLabel.ifBlank { parsed.payMethod.label },
             source = parsed.source.name,
             direction = parsed.direction.name,
             transactionTime = parsed.transactionTime,

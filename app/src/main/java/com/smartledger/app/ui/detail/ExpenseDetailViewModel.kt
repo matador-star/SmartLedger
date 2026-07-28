@@ -14,7 +14,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -70,6 +69,19 @@ class ExpenseDetailViewModel @Inject constructor(
     private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
+    init {
+        viewModelScope.launch {
+            catalogRepository.observeCategories().collect { categories ->
+                _uiState.update { it.copy(categories = categories) }
+            }
+        }
+        viewModelScope.launch {
+            catalogRepository.observePaymentSources().collect { sources ->
+                _uiState.update { it.copy(paymentSources = sources) }
+            }
+        }
+    }
+
     /**
      * 方法描述:加载账单到编辑表单
      *
@@ -85,16 +97,12 @@ class ExpenseDetailViewModel @Inject constructor(
      */
     fun load(expenseId: String) {
         viewModelScope.launch {
-            val categories = catalogRepository.observeCategories().first()
-            val pays = catalogRepository.observePaymentSources().first()
             val expense = repository.getExpenseById(expenseId)
             val t = expense?.transactionTime ?: System.currentTimeMillis()
             val cal = Calendar.getInstance().apply { timeInMillis = t }
             _uiState.update {
                 it.copy(
                     expense = expense,
-                    categories = categories,
-                    paymentSources = pays,
                     amountYuan = expense?.let { e -> MoneyUtils.fenToYuanText(e.amountFen) }.orEmpty(),
                     merchant = expense?.merchant.orEmpty(),
                     productName = expense?.productName.orEmpty(),
@@ -132,6 +140,22 @@ class ExpenseDetailViewModel @Inject constructor(
                 payMethodLabel = sourceName,
                 payMethod = catalogRepository.toPayMethod(sourceId)
             )
+        }
+    }
+
+    fun addCategory(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addCategory(name) }
+                .onSuccess { category -> onCategoryChange(category.id) }
+                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增分类失败") } }
+        }
+    }
+
+    fun addPaymentSource(name: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.addPaymentSource(name) }
+                .onSuccess { source -> onPaymentSourceChange(source.id, source.name) }
+                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增支付方式失败") } }
         }
     }
 
