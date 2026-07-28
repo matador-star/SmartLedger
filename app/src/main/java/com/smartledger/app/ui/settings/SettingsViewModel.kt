@@ -44,8 +44,6 @@ data class SettingsUiState(
     val paymentSources: List<PaymentSourceEntity> = emptyList(),
     val newCategory: String = "",
     val newPay: String = "",
-    val pinInput: String = "",
-    val pinSet: Boolean = false,
     val biometricEnabled: Boolean = false,
     val backgroundImageUri: String? = null,
     val backgroundImageOpacity: Float = 0.42f,
@@ -119,6 +117,8 @@ class SettingsViewModel @Inject constructor(
      */
     fun refresh() {
         val cfg = llmSettings.resolve()
+        // PIN 解锁已废弃；保留的旧数据在首次刷新时完成无感迁移。
+        appLockManager.clearLegacyPin()
         _uiState.update {
             it.copy(
                 accessibilityAppOn = collectorSettings.isAccessibilityCollectorEnabled(),
@@ -129,7 +129,6 @@ class SettingsViewModel @Inject constructor(
                 llmConfigured = cfg.apiKey.isNotBlank() &&
                     cfg.baseUrl.isNotBlank() &&
                     cfg.model.isNotBlank(),
-                pinSet = appLockManager.isPinSet(),
                 biometricEnabled = appLockManager.isBiometricEnabled()
             )
         }
@@ -163,9 +162,9 @@ class SettingsViewModel @Inject constructor(
     fun onNewCategoryChange(v: String) = _uiState.update { it.copy(newCategory = v) }
     fun onNewPayChange(v: String) = _uiState.update { it.copy(newPay = v) }
 
-    fun addCategory() {
+    fun addCategory(name: String) {
         viewModelScope.launch {
-            runCatching { catalogRepository.addCategory(_uiState.value.newCategory) }
+            runCatching { catalogRepository.addCategory(name) }
                 .onSuccess { _uiState.update { it.copy(newCategory = "", message = "分类已添加") } }
                 .onFailure { e -> _uiState.update { it.copy(message = e.message ?: "失败") } }
         }
@@ -175,51 +174,22 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { catalogRepository.deleteCategory(id) }
     }
 
-    fun addPay() {
+    fun addPay(name: String) {
         viewModelScope.launch {
-            runCatching { catalogRepository.addPaymentSource(_uiState.value.newPay) }
+            runCatching { catalogRepository.addPaymentSource(name) }
                 .onSuccess { _uiState.update { it.copy(newPay = "", message = "支付方式已添加") } }
                 .onFailure { e -> _uiState.update { it.copy(message = e.message ?: "失败") } }
         }
     }
 
-    fun togglePay(source: PaymentSourceEntity) {
-        viewModelScope.launch {
-            catalogRepository.setPaymentSourceEnabled(
-                source.id,
-                !source.enabled,
-                source.name,
-                source.priority
-            )
-        }
-    }
-
-    fun setPinInput(value: String) {
-        _uiState.update { it.copy(pinInput = value.filter { c -> c.isDigit() }.take(6)) }
-    }
-
-    fun savePin() {
-        val pin = _uiState.value.pinInput
-        if (pin.length !in 4..6) {
-            _uiState.update { it.copy(message = "PIN 需 4-6 位数字") }
-            return
-        }
-        appLockManager.setPin(pin)
-        _uiState.update { it.copy(pinSet = true, pinInput = "", message = "PIN 已保存") }
+    fun deletePaymentSource(id: String) {
+        viewModelScope.launch { catalogRepository.deletePaymentSource(id) }
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
         appLockManager.setBiometricEnabled(enabled)
+        appLockManager.clearLegacyPin()
         _uiState.update { it.copy(biometricEnabled = enabled) }
-    }
-
-    fun clearPin() {
-        viewModelScope.launch {
-            appLockManager.clearLock()
-            _uiState.update {
-                it.copy(pinSet = false, biometricEnabled = false, message = "应用锁已清除")
-            }
-        }
     }
 
     fun setBackgroundImage(uri: String?) {

@@ -55,7 +55,7 @@ class AppLockManager @Inject constructor(
      * -------------------------------------------------------------*
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
-    fun isLockEnabled(): Boolean = prefs.getBoolean(KEY_LOCK_ENABLED, false) && isPinSet()
+    fun isLockEnabled(): Boolean = isBiometricEnabled()
 
     /**
      * 方法描述:是否启用生物识别解锁
@@ -124,7 +124,10 @@ class AppLockManager @Inject constructor(
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
     fun setBiometricEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BIOMETRIC, enabled).apply()
+        prefs.edit()
+            .putBoolean(KEY_BIOMETRIC, enabled)
+            .putBoolean(KEY_LOCK_ENABLED, enabled)
+            .apply()
     }
 
     /**
@@ -145,6 +148,18 @@ class AppLockManager @Inject constructor(
             .remove(KEY_PIN_HASH)
             .putBoolean(KEY_LOCK_ENABLED, false)
             .putBoolean(KEY_BIOMETRIC, false)
+            .apply()
+    }
+
+    /**
+     * 迁移旧版 PIN 应用锁到仅生物识别方案。
+     *
+     * @author liujunjie
+     */
+    fun clearLegacyPin() {
+        prefs.edit()
+            .remove(KEY_PIN_HASH)
+            .putBoolean(KEY_LOCK_ENABLED, isBiometricEnabled())
             .apply()
     }
 

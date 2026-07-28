@@ -1,7 +1,12 @@
 package com.smartledger.app.ui.navigation
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
@@ -15,6 +20,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -32,8 +40,14 @@ import com.smartledger.app.ui.diagnostics.CaptureDiagnosticsScreen
 import com.smartledger.app.ui.home.HomeScreen
 import com.smartledger.app.ui.importreceipt.ImportReceiptScreen
 import com.smartledger.app.ui.permissions.PermissionsScreen
+import com.smartledger.app.ui.settings.AppearanceSettingsScreen
+import com.smartledger.app.ui.settings.BiometricSettingsScreen
+import com.smartledger.app.ui.settings.CategoryManagerScreen
+import com.smartledger.app.ui.settings.CollectionSettingsScreen
 import com.smartledger.app.ui.settings.LlmSettingsScreen
+import com.smartledger.app.ui.settings.PaymentSourceManagerScreen
 import com.smartledger.app.ui.settings.SettingsScreen
+import com.smartledger.app.ui.settings.SmartToolsSettingsScreen
 import com.smartledger.app.ui.stats.StatsScreen
 
 /**
@@ -58,6 +72,12 @@ object Routes {
     const val DIAGNOSTICS = "diagnostics"
     const val IMPORT = "import"
     const val LLM_SETTINGS = "llm_settings"
+    const val APPEARANCE = "appearance"
+    const val SMART_TOOLS = "smart_tools"
+    const val COLLECTION = "collection"
+    const val CATEGORIES = "categories"
+    const val PAYMENT_SOURCES = "payment_sources"
+    const val BIOMETRIC = "biometric"
     const val DETAIL = "detail/{expenseId}"
 
     /**
@@ -95,7 +115,10 @@ fun SmartLedgerNavHost() {
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     val showBottomBar = current == Routes.HOME || current == Routes.STATS || current == Routes.SETTINGS
+    var mainNavigationDirection by remember { mutableStateOf(1) }
     fun navigateMain(route: String) {
+        mainNavigationDirection = (mainRouteOrder(route) - mainRouteOrder(current)).coerceIn(-1, 1)
+            .takeIf { it != 0 } ?: 1
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
@@ -149,6 +172,26 @@ fun SmartLedgerNavHost() {
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
+            enterTransition = {
+                fadeIn(animationSpec = tween(150)) + slideInHorizontally(
+                    animationSpec = tween(280)
+                ) { width -> if (mainNavigationDirection > 0) width / 4 else -width / 4 }
+            },
+            exitTransition = {
+                fadeOut(animationSpec = tween(120)) + slideOutHorizontally(
+                    animationSpec = tween(240)
+                ) { width -> if (mainNavigationDirection > 0) -width / 5 else width / 5 }
+            },
+            popEnterTransition = {
+                fadeIn(animationSpec = tween(150)) + slideInHorizontally(
+                    animationSpec = tween(260)
+                ) { width -> -width / 5 }
+            },
+            popExitTransition = {
+                fadeOut(animationSpec = tween(120)) + slideOutHorizontally(
+                    animationSpec = tween(220)
+                ) { width -> width / 5 }
+            },
             modifier = Modifier
                 .padding(padding)
                 .pointerInput(current) {
@@ -170,7 +213,7 @@ fun SmartLedgerNavHost() {
             composable(Routes.HOME) {
                 HomeScreen(
                     onExpenseClick = { id -> navController.navigate(Routes.detail(id)) },
-                    onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
+                    onOpenPermissions = { navController.navigate(Routes.COLLECTION) },
                     onOpenImport = { navController.navigate(Routes.IMPORT) }
                 )
             }
@@ -180,11 +223,35 @@ fun SmartLedgerNavHost() {
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
-                    onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
-                    onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
-                    onOpenImport = { navController.navigate(Routes.IMPORT) },
-                    onOpenLlmSettings = { navController.navigate(Routes.LLM_SETTINGS) }
+                    onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
+                    onOpenSmartTools = { navController.navigate(Routes.SMART_TOOLS) },
+                    onOpenCollection = { navController.navigate(Routes.COLLECTION) },
+                    onOpenCategories = { navController.navigate(Routes.CATEGORIES) },
+                    onOpenPaymentSources = { navController.navigate(Routes.PAYMENT_SOURCES) },
+                    onOpenSecurity = { navController.navigate(Routes.BIOMETRIC) }
                 )
+            }
+            composable(Routes.APPEARANCE) {
+                AppearanceSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.SMART_TOOLS) {
+                SmartToolsSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenLlmSettings = { navController.navigate(Routes.LLM_SETTINGS) },
+                    onOpenImport = { navController.navigate(Routes.IMPORT) }
+                )
+            }
+            composable(Routes.COLLECTION) {
+                CollectionSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.CATEGORIES) {
+                CategoryManagerScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.PAYMENT_SOURCES) {
+                PaymentSourceManagerScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.BIOMETRIC) {
+                BiometricSettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.PERMISSIONS) {
                 PermissionsScreen(onBack = { navController.popBackStack() })
@@ -222,4 +289,11 @@ fun SmartLedgerNavHost() {
             }
         }
     }
+}
+
+private fun mainRouteOrder(route: String?): Int = when (route) {
+    Routes.HOME -> 0
+    Routes.STATS -> 1
+    Routes.SETTINGS -> 2
+    else -> 0
 }

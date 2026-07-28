@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +56,6 @@ class MainActivity : FragmentActivity() {
     lateinit var uiAppearanceSettings: UiAppearanceSettings
 
     private var locked by mutableStateOf(false)
-    private var pinInput by mutableStateOf("")
 
     /**
      * 方法描述:初始化边到边布局并设置主题导航
@@ -86,9 +84,6 @@ class MainActivity : FragmentActivity() {
                     ) {
                         if (locked) {
                             AppLockScreen(
-                                pinInput = pinInput,
-                                onPinChange = { pinInput = it.filter { c -> c.isDigit() }.take(6) },
-                                onUnlock = { tryUnlockPin() },
                                 onBiometric = { showBiometricPrompt() }
                             )
                         } else {
@@ -143,13 +138,6 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun tryUnlockPin() {
-        if (appLockManager.verifyPin(pinInput)) {
-            locked = false
-            pinInput = ""
-        }
-    }
-
     private fun showBiometricPrompt() {
         val canAuth = BiometricManager.from(this)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
@@ -162,7 +150,6 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     locked = false
-                    pinInput = ""
                 }
             }
         )
@@ -170,7 +157,7 @@ class MainActivity : FragmentActivity() {
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle("解锁智能记账")
                 .setSubtitle("使用指纹或面容验证")
-                .setNegativeButtonText("使用 PIN")
+                .setNegativeButtonText("取消")
                 .build()
         )
     }
@@ -178,9 +165,6 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 private fun AppLockScreen(
-    pinInput: String,
-    onPinChange: (String) -> Unit,
-    onUnlock: () -> Unit,
     onBiometric: () -> Unit
 ) {
     Column(
@@ -188,17 +172,10 @@ private fun AppLockScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("应用已锁定", style = MaterialTheme.typography.headlineSmall)
+        Text("需要生物识别", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
-        OutlinedTextField(
-            value = pinInput,
-            onValueChange = onPinChange,
-            label = { Text("输入 PIN") },
-            singleLine = true
-        )
+        Text("使用指纹或面容验证后继续", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onUnlock) { Text("解锁") }
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onBiometric) { Text("生物识别解锁") }
+        Button(onClick = onBiometric) { Text("开始验证") }
     }
 }
