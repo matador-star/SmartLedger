@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.net.Uri
 import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -17,6 +18,7 @@ import com.smartledger.app.security.AppLockManager
 import com.smartledger.app.settings.CollectorSettings
 import com.smartledger.app.settings.ParseStrategy
 import com.smartledger.app.settings.ParseStrategySettings
+import com.smartledger.app.ui.appearance.UiAppearanceSettings
 import com.smartledger.core.database.CatalogRepository
 import com.smartledger.core.database.entity.PaymentSourceEntity
 import com.smartledger.core.model.Category
@@ -27,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -43,6 +47,8 @@ data class SettingsUiState(
     val pinInput: String = "",
     val pinSet: Boolean = false,
     val biometricEnabled: Boolean = false,
+    val backgroundImageUri: String? = null,
+    val backgroundImageOpacity: Float = 0.42f,
     val message: String = ""
 )
 
@@ -67,7 +73,8 @@ class SettingsViewModel @Inject constructor(
     private val parseStrategySettings: ParseStrategySettings,
     private val llmSettings: LlmSettings,
     private val catalogRepository: CatalogRepository,
-    private val appLockManager: AppLockManager
+    private val appLockManager: AppLockManager,
+    private val uiAppearanceSettings: UiAppearanceSettings
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -82,6 +89,16 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             catalogRepository.observePaymentSources().collect { pays ->
                 _uiState.update { it.copy(paymentSources = pays) }
+            }
+        }
+        viewModelScope.launch {
+            uiAppearanceSettings.appearance.collect { appearance ->
+                _uiState.update {
+                    it.copy(
+                        backgroundImageUri = appearance.backgroundImageUri,
+                        backgroundImageOpacity = appearance.backgroundImageOpacity
+                    )
+                }
             }
         }
         refresh()
@@ -203,6 +220,26 @@ class SettingsViewModel @Inject constructor(
                 it.copy(pinSet = false, biometricEnabled = false, message = "应用锁已清除")
             }
         }
+    }
+
+    fun setBackgroundImage(uri: String?) {
+        uiAppearanceSettings.setBackgroundImage(uri)
+    }
+
+    fun importBackgroundImage(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { uiAppearanceSettings.importBackgroundImage(uri) }
+            }.onSuccess {
+                _uiState.update { it.copy(message = "背景图已更新") }
+            }.onFailure {
+                _uiState.update { it.copy(message = "背景图读取失败，请换一张图片") }
+            }
+        }
+    }
+
+    fun setBackgroundImageOpacity(opacity: Float) {
+        uiAppearanceSettings.setBackgroundImageOpacity(opacity)
     }
 
     private fun isSystemAccessibilityEnabled(): Boolean {

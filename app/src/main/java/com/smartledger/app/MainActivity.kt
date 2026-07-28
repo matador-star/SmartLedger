@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,8 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import com.smartledger.app.security.AppLockManager
 import com.smartledger.app.ui.navigation.SmartLedgerNavHost
+import com.smartledger.app.ui.appearance.UiAppearanceSettings
+import com.smartledger.app.ui.theme.SmartLedgerBackdrop
 import com.smartledger.app.ui.theme.SmartLedgerTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -50,6 +53,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
+    @Inject
+    lateinit var uiAppearanceSettings: UiAppearanceSettings
+
     private var locked by mutableStateOf(false)
     private var pinInput by mutableStateOf("")
 
@@ -71,17 +77,23 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         locked = appLockManager.isLockEnabled()
         setContent {
+            val appearance by uiAppearanceSettings.appearance.collectAsState()
             SmartLedgerTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    if (locked) {
-                        AppLockScreen(
-                            pinInput = pinInput,
-                            onPinChange = { pinInput = it.filter { c -> c.isDigit() }.take(6) },
-                            onUnlock = { tryUnlockPin() },
-                            onBiometric = { showBiometricPrompt() }
-                        )
-                    } else {
-                        SmartLedgerNavHost()
+                SmartLedgerBackdrop(appearance = appearance) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = androidx.compose.ui.graphics.Color.Transparent
+                    ) {
+                        if (locked) {
+                            AppLockScreen(
+                                pinInput = pinInput,
+                                onPinChange = { pinInput = it.filter { c -> c.isDigit() }.take(6) },
+                                onUnlock = { tryUnlockPin() },
+                                onBiometric = { showBiometricPrompt() }
+                            )
+                        } else {
+                            SmartLedgerNavHost()
+                        }
                     }
                 }
             }

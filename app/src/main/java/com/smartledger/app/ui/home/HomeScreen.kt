@@ -3,9 +3,6 @@ package com.smartledger.app.ui.home
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,18 +13,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smartledger.app.ui.theme.CompactTopBar
+import com.smartledger.app.ui.theme.GlassCard
 import com.smartledger.core.common.money.MoneyUtils
 import com.smartledger.core.model.CategorySpend
 import com.smartledger.core.model.Expense
@@ -52,26 +52,18 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 private val ChartColors = listOf(
-    Color(0xFF1B6B4A),
-    Color(0xFF2F80ED),
-    Color(0xFFF2994A),
-    Color(0xFFEB5757),
-    Color(0xFF9B51E0),
-    Color(0xFF27AE60)
+    Color(0xFF168C7A),
+    Color(0xFF6072B3),
+    Color(0xFFE08A4B),
+    Color(0xFFC45F7B),
+    Color(0xFF8A6AB8),
+    Color(0xFF4C9D72)
 )
 
 /**
- * 方法描述:首页——今日消费与分类占比
+ * 首页：展示当日消费、分类分布与流水。
  *
- * @throws
- * @Function:
  * @author liujunjie
- * @updateTime 2026/7/20
- * @version: v1.0.0
- * Modification History:
- * Date         Author      Version     Description
- * -------------------------------------------------------------*
- * 2026/7/20    liujunjie   v1.0.0      新增页面
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,11 +74,14 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val dayText = remember { SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(Date()) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("智能记账") },
+            CompactTopBar(
+                title = "智能记账",
+                subtitle = dayText,
                 actions = {
                     IconButton(onClick = onOpenImport) {
                         Icon(Icons.Default.Image, contentDescription = "图片导入")
@@ -106,64 +101,83 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Text("今日消费", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("今日支出", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = MoneyUtils.formatYuan(state.todayTotalFen),
-                            style = MaterialTheme.typography.displaySmall,
+                            style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = "共 ${state.todayCount} 笔",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("已记录 ${state.todayCount} 笔", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "继续保持",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
             }
+            item { CategoryBreakdown(items = state.categorySpend, totalFen = state.todayTotalFen) }
             item {
-                CategoryBreakdown(
-                    items = state.categorySpend,
-                    totalFen = state.todayTotalFen
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("今日流水", style = MaterialTheme.typography.titleMedium)
+                    Text("左滑可删除", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            item {
-                Text("今日明细", style = MaterialTheme.typography.titleMedium)
+            if (state.expenses.isEmpty()) {
+                item {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "还没有新的账单，点击右下角开始记一笔。",
+                            modifier = Modifier.padding(18.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                items(state.expenses, key = { it.id }) { expense ->
+                    ExpenseRow(
+                        expense = expense,
+                        onClick = { onExpenseClick(expense.id) },
+                        onDelete = { viewModel.deleteExpense(expense.id) }
+                    )
+                }
             }
-            items(state.expenses, key = { it.id }) { expense ->
-                ExpenseRow(
-                    expense = expense,
-                    onClick = { onExpenseClick(expense.id) },
-                    onDelete = { viewModel.deleteExpense(expense.id) }
-                )
-            }
-            item { Spacer(Modifier.height(72.dp)) }
+            item { Spacer(Modifier.height(84.dp)) }
         }
     }
 }
 
-/**
- * 方法描述:分类占比饼图与列表
- *
- * @throws
- * @Function:
- * @author liujunjie
- * @updateTime 2026/7/20
- * @version: v1.0.0
- * Modification History:
- * Date         Author      Version     Description
- * -------------------------------------------------------------*
- * 2026/7/20    liujunjie   v1.0.0      新增组件
- */
 @Composable
 private fun CategoryBreakdown(items: List<CategorySpend>, totalFen: Long) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("分类占比", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(12.dp))
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("消费分类", style = MaterialTheme.typography.titleMedium)
             if (items.isEmpty() || totalFen <= 0) {
-                Text("暂无数据", style = MaterialTheme.typography.bodyMedium)
+                Text("记录几笔账单后，这里会显示消费分布。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -171,13 +185,13 @@ private fun CategoryBreakdown(items: List<CategorySpend>, totalFen: Long) {
                 ) {
                     SimplePieChart(
                         fractions = items.map { it.totalFen.toFloat() / totalFen.toFloat() },
-                        modifier = Modifier.size(120.dp)
+                        modifier = Modifier.size(76.dp)
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items.forEachIndexed { index, item ->
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items.take(4).forEachIndexed { index, item ->
                             val percent = item.totalFen * 100.0 / totalFen
                             Text(
-                                text = "${item.categoryName}  ${"%.0f".format(percent)}%  ${MoneyUtils.formatYuan(item.totalFen)}",
+                                text = "${item.categoryName}  ${"%.0f".format(percent)}% · ${MoneyUtils.formatYuan(item.totalFen)}",
                                 color = ChartColors[index % ChartColors.size],
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -189,19 +203,6 @@ private fun CategoryBreakdown(items: List<CategorySpend>, totalFen: Long) {
     }
 }
 
-/**
- * 方法描述:简易饼图绘制
- *
- * @throws
- * @Function:
- * @author liujunjie
- * @updateTime 2026/7/20
- * @version: v1.0.0
- * Modification History:
- * Date         Author      Version     Description
- * -------------------------------------------------------------*
- * 2026/7/20    liujunjie   v1.0.0      新增组件
- */
 @Composable
 private fun SimplePieChart(fractions: List<Float>, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -220,20 +221,6 @@ private fun SimplePieChart(fractions: List<Float>, modifier: Modifier = Modifier
     }
 }
 
-/**
- * 方法描述:单笔消费行，左滑后弹出删除确认再执行删除
- *
- * @throws
- * @Function:
- * @author liujunjie
- * @updateTime 2026/7/23
- * @version: v1.0.1
- * Modification History:
- * Date         Author      Version     Description
- * -------------------------------------------------------------*
- * 2026/7/20    liujunjie   v1.0.0      新增组件
- * 2026/7/23    liujunjie   v1.0.1      左滑删除增加确认弹窗
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Unit) {
@@ -243,10 +230,8 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
         confirmValueChange = {
             if (it == SwipeToDismissBoxValue.EndToStart) {
                 showDeleteConfirm = true
-                false
-            } else {
-                false
             }
+            false
         }
     )
     val timeText = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(expense.transactionTime))
@@ -262,33 +247,23 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
                 scope.launch { dismissState.reset() }
             },
             title = { Text("确认删除") },
-            text = {
-                Text("确定删除「${expense.merchant}」这笔 $amountText 账单吗？删除后无法恢复。")
-            },
+            text = { Text("确定删除「${expense.merchant}」这笔 $amountText 账单吗？删除后无法恢复。") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
-                    }
-                ) {
-                    Text("删除")
-                }
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) { Text("删除") }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        scope.launch { dismissState.reset() }
-                    }
-                ) {
-                    Text("取消")
-                }
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    scope.launch { dismissState.reset() }
+                }) { Text("取消") }
             }
         )
     }
     SwipeToDismissBox(state = dismissState, backgroundContent = {}) {
-        Card(
+        GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
@@ -296,27 +271,28 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(expense.merchant, style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(expense.merchant, style = MaterialTheme.typography.titleSmall)
                     if (expense.productName.isNotBlank()) {
-                        Text(expense.productName, style = MaterialTheme.typography.bodyMedium)
+                        Text(expense.productName, style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
-                        "$timeText · ${expense.direction.label} · ${expense.categoryName} · ${expense.payMethodLabel}",
-                        style = MaterialTheme.typography.bodySmall
+                        "$timeText · ${expense.categoryName} · ${expense.payMethodLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
                     text = amountText,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (expense.direction == TransactionDirection.INCOME) {
-                        Color(0xFF1B6B4A)
-                    } else {
                         MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
                     }
                 )
             }
