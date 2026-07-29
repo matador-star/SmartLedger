@@ -180,9 +180,23 @@ fun ImportReceiptScreen(
                         }
                     }
                 }
+                if (state.structuredImport) {
+                    OutlinedButton(
+                        onClick = viewModel::runAiCorrection,
+                        enabled = state.modelReady && !state.aiCorrecting && state.stage != ImportStage.SAVING,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (state.aiCorrecting) {
+                            CircularProgressIndicator(modifier = Modifier.height(18.dp), strokeWidth = 2.dp)
+                            Text("AI 分批纠偏中…", modifier = Modifier.padding(start = 8.dp))
+                        } else {
+                            Text(if (state.modelReady) "AI 纠偏（不改金额与时间）" else "配置大模型后可 AI 纠偏")
+                        }
+                    }
+                }
                 Button(
                     onClick = viewModel::confirmBatch,
-                    enabled = state.stage != ImportStage.SAVING && state.drafts.isNotEmpty(),
+                    enabled = state.stage != ImportStage.SAVING && !state.aiCorrecting && state.drafts.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (state.stage == ImportStage.SAVING) "正在入库…" else "确认 ${state.drafts.size} 笔并入库")

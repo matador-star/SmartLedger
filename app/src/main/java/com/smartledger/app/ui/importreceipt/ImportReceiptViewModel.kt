@@ -89,6 +89,9 @@ data class ImportUiState(
     val extractedTextPreview: String = "",
     val parserLabel: String = "",
     val modelStatus: String = "未配置模型，将使用本地规则",
+    val modelReady: Boolean = false,
+    val structuredImport: Boolean = false,
+    val aiCorrecting: Boolean = false,
     val batchWarnings: List<String> = emptyList(),
     val message: String = "",
     val saved: Boolean = false
@@ -153,6 +156,8 @@ class ImportReceiptViewModel @Inject constructor(
                             selectedIndex = 0,
                             extractedTextPreview = "",
                             parserLabel = "",
+                            structuredImport = false,
+                            aiCorrecting = false,
                             batchWarnings = emptyList(),
                             message = "文件已选择，点击解析后再审阅",
                             saved = false
@@ -171,12 +176,13 @@ class ImportReceiptViewModel @Inject constructor(
             ImportUiState(
                 categories = it.categories,
                 paymentSources = it.paymentSources,
-                modelStatus = it.modelStatus
+                modelStatus = it.modelStatus,
+                modelReady = it.modelReady
             )
         }
     }
 
-    /** 有默认模型则优先模型；任意模型错误都自动回落本地规则。 */
+    /** 结构化表格本地优先；图片/PDF 等非结构化来源才由模型优先解析。 @author liujunjie */
     fun parseSelected() {
         val document = _uiState.value.document ?: return
         _uiState.update { it.copy(stage = ImportStage.PARSING, message = "正在本地提取内容…") }
@@ -210,9 +216,19 @@ class ImportReceiptViewModel @Inject constructor(
                 }
                 val config = llmSettings.resolve()
                 val modelReady = config.apiKey.isNotBlank() && config.baseUrl.isNotBlank() && config.model.isNotBlank()
+                val structuredKind = document.kind in setOf(
+                    ImportDocumentKind.CSV,
+                    ImportDocumentKind.XLS,
+                    ImportDocumentKind.XLSX
+                )
+                val tableResult = if (structuredKind) {
+                    tableParser.parseWithReport(extractedText, sourceRule)
+                } else {
+                    null
+                }
 
                 var modelFailure: String? = null
-                val modelBatch = if (modelReady) {
+                val modelBatch = if (tableResult?.entries.isNullOrEmpty() && modelReady) {
                     _uiState.update { it.copy(message = "正在使用 ${config.name} 解析…") }
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -231,7 +247,17 @@ class ImportReceiptViewModel @Inject constructor(
                 val parsedItems: List<ParsedWithReview>
                 val parserLabel: String
                 val batchWarnings = content.warnings.toMutableList()
-                if (modelBatch != null && modelBatch.entries.isNotEmpty()) {
+                val usedStructuredLocal = tableResult != null && tableResult.entries.isNotEmpty()
+                if (usedStructuredLocal) {
+                    parsedItems = tableResult.entries.mapIndexed { index, parsed ->
+                        ParsedWithReview(parsed, "表格第 ${index + 1} 笔", emptyList())
+                    }
+                    parserLabel = "本地结构化解析"
+                    if (tableResult.skippedNeutralCount > 0) {
+                        batchWarnings += "已跳过 ${tableResult.skippedNeutralCount} 笔提现、还款等中性资金流，未计作消费"
+                    }
+                    if (modelReady) batchWarnings += "金额、时间和交易号已本地锁定；可按需使用 AI 纠偏"
+                } else if (modelBatch != null && modelBatch.entries.isNotEmpty()) {
                     parsedItems = modelBatch.entries.map { entry ->
                         ParsedWithReview(
                             expense = entry.expense,
@@ -248,7 +274,7 @@ class ImportReceiptViewModel @Inject constructor(
                         if (declared != actual) batchWarnings += "声明支出与明细合计不一致，请核对"
                     }
                 } else {
-                    val local = localParse(document.kind, extractedText, pageTexts, sourceRule)
+                    val local = localParseNonStructured(extractedText, pageTexts, sourceRule)
                     require(local.isNotEmpty()) {
                         modelFailure?.let { "模型解析失败且本地规则未识别：$it" }
                             ?: "本地规则未识别到账单，请更换清晰文件或配置模型"
@@ -273,13 +299,16 @@ class ImportReceiptViewModel @Inject constructor(
                         selectedIndex = 0,
                         extractedTextPreview = extractedText.take(1_500),
                         parserLabel = parserLabel,
+                        modelReady = modelReady,
+                        structuredImport = usedStructuredLocal,
+                        aiCorrecting = false,
                         batchWarnings = batchWarnings.distinct(),
                         message = "识别到 ${drafts.size} 笔，请逐项核对后确认入库"
                     )
                 }
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(stage = ImportStage.READY, message = error.message ?: "解析失败")
+                    it.copy(stage = ImportStage.READY, aiCorrecting = false, message = error.message ?: "解析失败")
                 }
             } finally {
                 content?.images?.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
@@ -287,21 +316,11 @@ class ImportReceiptViewModel @Inject constructor(
         }
     }
 
-    private fun localParse(
-        kind: ImportDocumentKind,
+    private fun localParseNonStructured(
         extractedText: String,
         pageTexts: List<String>,
         source: ExpenseSource
     ): List<ParsedExpense> {
-        val tableItems = if (
-            kind == ImportDocumentKind.CSV || kind == ImportDocumentKind.XLS ||
-            kind == ImportDocumentKind.XLSX
-        ) {
-            tableParser.parse(extractedText, source)
-        } else {
-            emptyList()
-        }
-        if (tableItems.isNotEmpty()) return tableItems
         val chunks = pageTexts.ifEmpty { listOf(extractedText) }
         return chunks.mapNotNull { text ->
             ruleParser.parse(text)?.copy(
@@ -312,6 +331,70 @@ class ImportReceiptViewModel @Inject constructor(
                     0L
                 }
             )
+        }
+    }
+
+    /** 用户显式触发 AI 语义纠偏；任何失败都保留本地事实和已有草稿。 @author liujunjie */
+    fun runAiCorrection() {
+        val state = _uiState.value
+        if (!state.structuredImport || state.drafts.isEmpty() || state.aiCorrecting) return
+        val config = llmSettings.resolve()
+        if (config.apiKey.isBlank() || config.baseUrl.isBlank() || config.model.isBlank()) {
+            _uiState.update { it.copy(message = "请先配置可用的大模型") }
+            return
+        }
+        _uiState.update { it.copy(aiCorrecting = true, message = "正在分批进行 AI 语义纠偏…") }
+        viewModelScope.launch {
+            val current = _uiState.value
+            val semanticInputs = current.drafts.map { draft ->
+                draft.original.copy(
+                    merchant = draft.merchant,
+                    productName = draft.productName,
+                    direction = draft.direction,
+                    transactionType = draft.transactionType,
+                    note = draft.note
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                llmClient.correctStructuredTransactions(
+                    config = config,
+                    entries = semanticInputs,
+                    categoryNames = current.categories.map(Category::name)
+                )
+            }
+            val correctionByIndex = result.corrections.associateBy { it.index }
+            _uiState.update { latest ->
+                val correctedDrafts = latest.drafts.map { draft ->
+                    val correction = correctionByIndex[draft.id] ?: return@map draft
+                    val correctedType = correction.transactionType ?: draft.transactionType
+                    val correctedDirection = when (correctedType) {
+                        TransactionType.REFUND -> TransactionDirection.INCOME
+                        TransactionType.PURCHASE, TransactionType.FEE -> TransactionDirection.EXPENSE
+                        TransactionType.TRANSFER, TransactionType.OTHER -> correction.direction ?: draft.direction
+                    }
+                    val categoryId = correction.categoryHint?.let { hint ->
+                        latest.categories.firstOrNull {
+                            it.name.equals(hint, true) || it.id.equals(hint, true)
+                        }?.id
+                    } ?: draft.categoryId
+                    draft.copy(
+                        merchant = correction.merchant?.takeIf(String::isNotBlank) ?: draft.merchant,
+                        productName = correction.productName?.takeIf(String::isNotBlank) ?: draft.productName,
+                        categoryId = categoryId,
+                        transactionType = correctedType,
+                        direction = correctedDirection,
+                        confidence = correction.confidence ?: draft.confidence,
+                        warnings = (draft.warnings + listOfNotNull(correction.reason?.let { "AI 纠偏：$it" })).distinct()
+                    )
+                }
+                latest.copy(
+                    drafts = correctedDrafts,
+                    aiCorrecting = false,
+                    parserLabel = "本地结构化解析 · AI 语义纠偏",
+                    batchWarnings = (latest.batchWarnings + result.warnings).distinct(),
+                    message = "AI 已检查 ${latest.drafts.size} 笔；金额、时间、币种和交易号保持本地原值"
+                )
+            }
         }
     }
 
@@ -483,10 +566,11 @@ class ImportReceiptViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 modelStatus = if (profile?.hasApiKey == true) {
-                    "默认使用 ${profile.name}，失败自动回落本地规则"
+                    "结构化文件本地解析；${profile.name} 可选做 AI 纠偏"
                 } else {
                     "未配置模型，将使用本地规则"
-                }
+                },
+                modelReady = profile?.hasApiKey == true
             )
         }
     }

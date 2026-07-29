@@ -39,6 +39,7 @@ object PrivacyRedactor {
         t = PHONE.matcher(t).replaceAll("$1****$2")
         t = ID_CARD.matcher(t).replaceAll("$1********$2")
         t = BANK.matcher(t).replaceAll("$1****$2")
-        return t.take(4000)
+        // 脱敏只改变敏感字段，不在此处隐式丢弃业务数据；调用方负责按具体模型能力分批或限长。
+        return t
     }
 }

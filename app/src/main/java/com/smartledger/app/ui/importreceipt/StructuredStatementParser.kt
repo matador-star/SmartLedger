@@ -20,21 +20,48 @@ import javax.inject.Singleton
  */
 @Singleton
 class StructuredStatementParser @Inject constructor() {
-    fun parse(text: String, source: ExpenseSource = ExpenseSource.FILE_RULE): List<ParsedExpense> {
+    /** 本地结构化解析报告；中性资金流不作为消费导入。 @author liujunjie */
+    data class ParseResult(
+        val entries: List<ParsedExpense>,
+        val skippedNeutralCount: Int
+    )
+
+    fun parse(text: String, source: ExpenseSource = ExpenseSource.FILE_RULE): List<ParsedExpense> =
+        parseWithReport(text, source).entries
+
+    fun parseWithReport(
+        text: String,
+        source: ExpenseSource = ExpenseSource.FILE_RULE
+    ): ParseResult {
         val lines = text.lineSequence()
             .map(String::trim)
             .filter { it.isNotBlank() && !it.startsWith("# Sheet") }
             .toList()
-        if (lines.size < 2) return emptyList()
+        if (lines.size < 2) return ParseResult(emptyList(), 0)
         val headerMatch = lines.take(MAX_HEADER_SCAN_LINES).mapIndexedNotNull { index, line ->
             val delimiter = if (line.count { it == '\t' } >= line.count { it == ',' }) '\t' else ','
             val header = splitRow(line, delimiter).map { normalize(it) }
             Columns.from(header)?.let { Triple(index, delimiter, it) }
-        }.firstOrNull() ?: return emptyList()
+        }.firstOrNull() ?: return ParseResult(emptyList(), 0)
         val (headerIndex, delimiter, columns) = headerMatch
-        return lines.drop(headerIndex + 1).mapNotNull { line ->
-            parseRow(splitRow(line, delimiter), columns, source)
+        var skippedNeutral = 0
+        val entries = lines.drop(headerIndex + 1).mapNotNull { line ->
+            val row = splitRow(line, delimiter)
+            if (isNeutralRow(row, columns)) {
+                skippedNeutral++
+                null
+            } else {
+                parseRow(row, columns, source)
+            }
         }
+        return ParseResult(entries, skippedNeutral)
+    }
+
+    private fun isNeutralRow(row: List<String>, columns: Columns): Boolean {
+        val direction = row.value(columns.direction)
+        val type = row.value(columns.type)
+        return direction in setOf("/", "中性", "中性交易") ||
+            type.containsAny("提现", "信用卡还款", "零钱通存取", "理财通购买")
     }
 
     private fun parseRow(row: List<String>, columns: Columns, source: ExpenseSource): ParsedExpense? {

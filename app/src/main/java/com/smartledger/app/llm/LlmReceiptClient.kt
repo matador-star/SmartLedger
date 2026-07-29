@@ -69,6 +69,23 @@ data class LlmConnectionTestResult(
     val latencyMs: Long
 )
 
+/** 结构化账单的语义纠偏结果；不包含金额、时间、币种和交易号等事实字段。 @author liujunjie */
+data class StructuredTransactionCorrection(
+    val index: Int,
+    val merchant: String?,
+    val productName: String?,
+    val categoryHint: String?,
+    val transactionType: TransactionType?,
+    val direction: TransactionDirection?,
+    val confidence: Int?,
+    val reason: String?
+)
+
+data class StructuredCorrectionResult(
+    val corrections: List<StructuredTransactionCorrection>,
+    val warnings: List<String>
+)
+
 /**
  * 三种主流协议的统一客户端，负责账单结构化解析和统计摘要。
  *
@@ -128,6 +145,50 @@ class LlmReceiptClient @Inject constructor() {
             maxTokens = 4_096
         )
         return parseModelPayload(reply, source)
+    }
+
+    /**
+     * 对本地已确定的结构化流水分批做语义纠偏。模型看不到也不能改写金额、日期、币种和交易号。
+     * 任一批失败时保留本地结果，其余批次继续处理。
+     *
+     * @author liujunjie
+     */
+    fun correctStructuredTransactions(
+        config: ResolvedLlmConfig,
+        entries: List<ParsedExpense>,
+        categoryNames: List<String>
+    ): StructuredCorrectionResult {
+        validate(config)
+        val corrections = mutableListOf<StructuredTransactionCorrection>()
+        val warnings = mutableListOf<String>()
+        entries.withIndex().chunked(STRUCTURED_CORRECTION_BATCH_SIZE).forEachIndexed { batchIndex, batch ->
+            runCatching {
+                val input = JSONArray()
+                batch.forEach { indexed ->
+                    val expense = indexed.value
+                    input.put(
+                        JSONObject()
+                            .put("index", indexed.index)
+                            .put("merchant", expense.merchant)
+                            .put("item", expense.productName)
+                            .put("local_direction", expense.direction.name)
+                            .put("local_transaction_type", expense.transactionType.name)
+                            .put("payment_label", expense.payMethodLabel)
+                            .put("note", expense.note)
+                    )
+                }
+                val reply = requestText(
+                    config = config,
+                    prompt = buildStructuredCorrectionPrompt(input, categoryNames),
+                    images = emptyList(),
+                    maxTokens = 4_096
+                )
+                parseStructuredCorrections(reply)
+            }.onSuccess(corrections::addAll).onFailure { error ->
+                warnings += "AI 纠偏第 ${batchIndex + 1} 批失败，已保留本地结果：${error.message ?: "未知错误"}"
+            }
+        }
+        return StructuredCorrectionResult(corrections, warnings)
     }
 
     /** 使用极短确定性回复验证鉴权、端点和模型是否可用。 */
@@ -410,6 +471,57 @@ class LlmReceiptClient @Inject constructor() {
         """.trimIndent()
     }
 
+    private fun buildStructuredCorrectionPrompt(
+        entries: JSONArray,
+        categoryNames: List<String>
+    ): String = """
+        你是账单语义校对器。本地程序已经准确读取结构化表格，金额、日期、币种、收支原文和交易号均为事实，禁止重新生成或修改这些字段。
+        你只负责规范商户/商品名称、选择分类，并在证据明确时纠正交易类型和资金方向。
+        可用分类：${categoryNames.joinToString("、")}。
+
+        只输出合法 JSON，不要 Markdown：
+        {"corrections":[{"index":0,"merchant":null,"item":null,"category":"餐饮","transaction_type":null,"direction":null,"confidence":90,"reason":"简短原因"}]}
+
+        规则：
+        1. index 必须原样返回；只输出有分类建议或确需纠正的记录。
+        2. category 必须来自可用分类；无法判断时用“其他”。
+        3. transaction_type 仅可为 PURCHASE、REFUND、TRANSFER、FEE、OTHER 或 null。
+        4. direction 仅可为 EXPENSE、INCOME 或 null；退款为 INCOME+REFUND。
+        5. 不得把提现、充值、账户互转、信用卡还款判断为日常消费。
+        6. 不确定时返回 null，不得臆造商户或商品。
+
+        待纠偏记录：${PrivacyRedactor.redact(entries.toString())}
+    """.trimIndent()
+
+    private fun parseStructuredCorrections(reply: String): List<StructuredTransactionCorrection> {
+        val root = JSONObject(extractJsonObject(reply))
+        val array = root.optJSONArray("corrections") ?: return emptyList()
+        return buildList {
+            for (position in 0 until array.length()) {
+                val item = array.optJSONObject(position) ?: continue
+                val index = item.optInt("index", -1).takeIf { it >= 0 } ?: continue
+                val type = item.nullableString("transaction_type")?.let { raw ->
+                    runCatching { TransactionType.valueOf(raw.uppercase()) }.getOrNull()
+                }
+                val direction = item.nullableString("direction")?.let { raw ->
+                    runCatching { TransactionDirection.valueOf(raw.uppercase()) }.getOrNull()
+                }
+                add(
+                    StructuredTransactionCorrection(
+                        index = index,
+                        merchant = item.nullableString("merchant")?.trim(),
+                        productName = item.nullableString("item")?.trim(),
+                        categoryHint = item.nullableString("category")?.trim(),
+                        transactionType = type,
+                        direction = direction,
+                        confidence = item.optInt("confidence", -1).takeIf { it in 0..100 },
+                        reason = item.nullableString("reason")?.trim()
+                    )
+                )
+            }
+        }
+    }
+
     private fun parseModelPayload(reply: String, source: ExpenseSource): ParsedReceiptBatch {
         val root = JSONObject(extractJsonObject(reply))
         val rootWarnings = root.optJSONArray("warnings").toStringList()
@@ -598,5 +710,6 @@ class LlmReceiptClient @Inject constructor() {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val MAX_TEXT_CHARS = 100_000
         const val MAX_IMAGES = 12
+        const val STRUCTURED_CORRECTION_BATCH_SIZE = 50
     }
 }

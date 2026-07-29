@@ -27,4 +27,18 @@ class StructuredStatementParserTest {
         assertEquals(2_860L, parsed.single().amountFen)
         assertEquals("测试商户", parsed.single().merchant)
     }
+
+    @Test
+    fun `skips WeChat neutral cash movements instead of treating them as spending`() {
+        val text = """
+            交易时间\t交易类型\t交易对方\t商品\t收/支\t金额(元)\t支付方式\t当前状态\t交易单号\t商户单号\t备注
+            2026-07-26 12:30:00\t商户消费\t测试商户\t午餐\t支出\t28.60\t零钱\t支付成功\t10001\t20001\t
+            2026-07-26 13:30:00\t零钱提现\t某银行\t/\t/\t100.00\t银行卡\t提现成功\t10002\t/\t
+        """.trimIndent().replace("\\t", "\t")
+
+        val result = parser.parseWithReport(text, ExpenseSource.FILE_RULE)
+
+        assertEquals(1, result.entries.size)
+        assertEquals(1, result.skippedNeutralCount)
+    }
 }
