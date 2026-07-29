@@ -88,6 +88,8 @@ core/model/          # 领域模型
 - `llm/`：`LlmReceiptClient`（解析 + 消费摘要）
 - `ui/detail/`、`ui/stats/`、`ui/settings/`、`ui/importreceipt/`
 
+完整的采集门槛、解析规则、入账/去重算法、统计口径及大模型 Prompt，见 [`docs/KEY_LOGIC.md`](docs/KEY_LOGIC.md)。
+
 ## 环境要求
 
 - JDK 17
