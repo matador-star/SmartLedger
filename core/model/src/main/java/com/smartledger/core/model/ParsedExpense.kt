@@ -25,6 +25,7 @@ data class ParsedExpense(
     val payMethodLabel: String = payMethod.label,
     val source: ExpenseSource,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
+    val transactionType: TransactionType = TransactionType.PURCHASE,
     val transactionTime: Long,
     val confidence: Int,
     val rawData: String,

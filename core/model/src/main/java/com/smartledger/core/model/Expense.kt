@@ -28,6 +28,7 @@ data class Expense(
     val payMethodLabel: String = payMethod.label,
     val source: ExpenseSource,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
+    val transactionType: TransactionType = TransactionType.PURCHASE,
     val transactionTime: Long,
     val createTime: Long,
     val confidence: Int,

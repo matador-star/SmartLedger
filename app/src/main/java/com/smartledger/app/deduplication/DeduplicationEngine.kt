@@ -58,7 +58,8 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         val end = parsed.transactionTime + windowMs
         val candidates = findCandidates(parsed.amountFen, start, end)
         val match = candidates.firstOrNull {
-            ParserUtils.isSimilarMerchant(it.merchant, parsed.merchant)
+            it.direction == parsed.direction.name &&
+                ParserUtils.isSimilarMerchant(it.merchant, parsed.merchant)
         }
         if (match != null) {
             return DedupResult(
@@ -110,6 +111,11 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
             },
             source = if (keepIncoming) incoming.source.name else existing.source,
             direction = if (keepIncoming) incoming.direction.name else existing.direction,
+            transactionType = if (keepIncoming) {
+                incoming.transactionType.name
+            } else {
+                existing.transactionType
+            },
             productName = when {
                 keepIncoming && incoming.productName.isNotBlank() -> incoming.productName
                 existing.productName.isNotBlank() -> existing.productName
@@ -150,6 +156,7 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
             payMethodLabel = parsed.payMethodLabel.ifBlank { parsed.payMethod.label },
             source = parsed.source.name,
             direction = parsed.direction.name,
+            transactionType = parsed.transactionType.name,
             transactionTime = parsed.transactionTime,
             createTime = now,
             confidence = parsed.confidence,

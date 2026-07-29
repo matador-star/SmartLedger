@@ -20,5 +20,7 @@ enum class ExpenseSource(val label: String) {
     ACCESSIBILITY("无障碍"),
     MANUAL("手动"),
     IMAGE_RULE("截图规则"),
-    IMAGE_LLM("截图AI")
+    IMAGE_LLM("截图AI"),
+    FILE_RULE("文件规则"),
+    FILE_LLM("文件AI")
 }

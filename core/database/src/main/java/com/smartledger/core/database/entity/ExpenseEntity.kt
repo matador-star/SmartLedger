@@ -39,6 +39,7 @@ data class ExpenseEntity(
     val payMethodLabel: String,
     val source: String,
     val direction: String,
+    val transactionType: String,
     val transactionTime: Long,
     val createTime: Long,
     val confidence: Int,

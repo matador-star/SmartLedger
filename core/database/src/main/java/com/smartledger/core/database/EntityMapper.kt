@@ -7,6 +7,7 @@ import com.smartledger.core.model.Expense
 import com.smartledger.core.model.ExpenseSource
 import com.smartledger.core.model.PayMethod
 import com.smartledger.core.model.TransactionDirection
+import com.smartledger.core.model.TransactionType
 
 /**
  * 方法描述:数据库实体与领域模型互转
@@ -56,6 +57,8 @@ object EntityMapper {
                 .getOrDefault(ExpenseSource.MANUAL),
             direction = runCatching { TransactionDirection.valueOf(entity.direction) }
                 .getOrDefault(TransactionDirection.EXPENSE),
+            transactionType = runCatching { TransactionType.valueOf(entity.transactionType) }
+                .getOrDefault(TransactionType.PURCHASE),
             transactionTime = entity.transactionTime,
             createTime = entity.createTime,
             confidence = entity.confidence,
@@ -90,6 +93,7 @@ object EntityMapper {
             payMethodLabel = expense.payMethodLabel.ifBlank { expense.payMethod.label },
             source = expense.source.name,
             direction = expense.direction.name,
+            transactionType = expense.transactionType.name,
             transactionTime = expense.transactionTime,
             createTime = expense.createTime,
             confidence = expense.confidence,

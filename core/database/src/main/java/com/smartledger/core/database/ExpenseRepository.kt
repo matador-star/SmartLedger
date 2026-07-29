@@ -1,5 +1,6 @@
 package com.smartledger.core.database
 
+import androidx.room.withTransaction
 import com.smartledger.core.common.time.DayRange
 import com.smartledger.core.database.dao.CategoryDao
 import com.smartledger.core.database.dao.ExpenseDao
@@ -39,6 +40,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class ExpenseRepository @Inject constructor(
+    private val database: SmartLedgerDatabase,
     private val expenseDao: ExpenseDao,
     private val categoryDao: CategoryDao,
     private val rawTransactionDao: RawTransactionDao,
@@ -293,7 +295,8 @@ class ExpenseRepository @Inject constructor(
     suspend fun ingestParsedExpense(
         parsed: ParsedExpense,
         existingRawId: String? = null,
-        categoryOverrideId: String? = null
+        categoryOverrideId: String? = null,
+        allowFuzzyDedup: Boolean = true
     ): String {
         val rawId = existingRawId ?: run {
             val id = UUID.randomUUID().toString()
@@ -316,12 +319,42 @@ class ExpenseRepository @Inject constructor(
             categoryId = categoryId,
             findByExternalTxnId = { expenseDao.findByExternalTxnId(it) },
             findCandidates = { amount, start, end ->
-                expenseDao.findCandidatesForDedup(amount, start, end)
+                if (allowFuzzyDedup) {
+                    expenseDao.findCandidatesForDedup(amount, start, end)
+                } else {
+                    emptyList()
+                }
             }
         )
         expenseDao.upsert(dedup.expense)
         rawTransactionDao.markParsed(rawId, dedup.expense.id)
         return dedup.expense.id
+    }
+
+    /**
+     * 在一个 Room 事务中确认整批导入结果；任一记录失败会回滚整批。
+     *
+     * @author liujunjie
+     * @since 2026/7/29
+     */
+    suspend fun ingestParsedExpensesAtomically(
+        items: List<ParsedExpense>,
+        categoryOverrideIds: List<String?>
+    ): List<String> {
+        require(items.isNotEmpty()) { "没有可保存的账单" }
+        require(items.size == categoryOverrideIds.size) { "账单与分类数量不一致" }
+        return database.withTransaction {
+            items.mapIndexed { index, parsed ->
+                ingestParsedExpense(
+                    parsed = parsed,
+                    categoryOverrideId = categoryOverrideIds[index],
+                    // A statement can legitimately contain two equal purchases in
+                    // five minutes. External transaction IDs still deduplicate,
+                    // but fuzzy matching must never collapse rows in one import.
+                    allowFuzzyDedup = false
+                )
+            }
+        }
     }
 
     /** 将同一交易的补充采集样本关联到已入账账单。 */

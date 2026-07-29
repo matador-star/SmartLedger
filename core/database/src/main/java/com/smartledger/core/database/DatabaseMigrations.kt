@@ -110,5 +110,22 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * v4→v5：拆分资金方向与交易业务类型，历史数据按方向初始化。
+     *
+     * @author liujunjie
+     * @since 2026/7/29
+     */
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE expenses ADD COLUMN transactionType TEXT NOT NULL DEFAULT 'PURCHASE'"
+            )
+            db.execSQL(
+                "UPDATE expenses SET transactionType = CASE WHEN direction = 'INCOME' THEN 'OTHER' ELSE 'PURCHASE' END"
+            )
+        }
+    }
+
+    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }
