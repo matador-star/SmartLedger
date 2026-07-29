@@ -2,45 +2,81 @@ package com.smartledger.app.llm
 
 import android.graphics.Bitmap
 import com.smartledger.app.media.ImageCompressor
-import com.smartledger.app.parser.DirectionDetector
 import com.smartledger.app.parser.ParserUtils
-import com.smartledger.app.privacy.PayloadCrypto
+import com.smartledger.app.privacy.PrivacyRedactor
 import com.smartledger.app.stats.SpendAnalysis
 import com.smartledger.core.common.money.MoneyUtils
 import com.smartledger.core.model.ExpenseSource
 import com.smartledger.core.model.ParsedExpense
 import com.smartledger.core.model.PayMethod
 import com.smartledger.core.model.TransactionDirection
+import com.smartledger.core.model.TransactionType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 方法描述:大模型账单解析与消费分析（脱敏编码传输、多条/null、压缩识图）
+ * 一条模型解析结果及可审阅的来源信息。
  *
- * @throws
- * @Function:
  * @author liujunjie
- * @updateTime 2026/7/22
- * @version: v1.4.0
- * Modification History:
- * Date         Author      Version     Description
- * -------------------------------------------------------------*
- * 2026/7/22    liujunjie   v1.2.0      新增客户端
- * 2026/7/22    liujunjie   v1.3.0      多条结构化
- * 2026/7/22    liujunjie   v1.4.0      传输编码加密 + 统计分析
+ * @since 2026/7/29
+ */
+data class ParsedReceiptEntry(
+    val expense: ParsedExpense,
+    val sourceReference: String,
+    val datePrecision: String,
+    val timeWasInferred: Boolean,
+    val uncertainFields: List<String>,
+    val warnings: List<String>
+)
+
+/**
+ * 支持单笔、连续账单和月结单的统一解析批次。
+ *
+ * @author liujunjie
+ * @since 2026/7/29
+ */
+data class ParsedReceiptBatch(
+    val documentKind: String,
+    val periodStart: String?,
+    val periodEnd: String?,
+    val entries: List<ParsedReceiptEntry>,
+    val declaredExpenseFen: Long?,
+    val declaredIncomeFen: Long?,
+    val warnings: List<String>
+)
+
+/**
+ * 模型连通性测试结果，不回显服务端响应和密钥。
+ *
+ * @author liujunjie
+ * @since 2026/7/29
+ */
+data class LlmConnectionTestResult(
+    val success: Boolean,
+    val message: String,
+    val latencyMs: Long
+)
+
+/**
+ * 三种主流协议的统一客户端，负责账单结构化解析和统计摘要。
+ *
+ * @author liujunjie
+ * @since 2026/7/29
  */
 @Singleton
-class LlmReceiptClient @Inject constructor(
-    private val payloadCrypto: PayloadCrypto
-) {
-
+class LlmReceiptClient @Inject constructor() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -52,67 +88,74 @@ class LlmReceiptClient @Inject constructor(
         ocrText: String,
         bitmap: Bitmap?
     ): ParsedExpense {
-        val list = parseTransactions(config, ocrText, bitmap, ExpenseSource.IMAGE_LLM)
+        return parseTransactions(config, ocrText, bitmap, ExpenseSource.IMAGE_LLM)
+            ?.firstOrNull()
             ?: error("未识别到支付信息")
-        return list.firstOrNull() ?: error("未识别到支付信息")
     }
 
-    /**
-     * 方法描述:结构化解析支付信息；无支付返回 null；支持多条
-     *
-     * @throws
-     * @Function:
-     * @author liujunjie
-     * @updateTime 2026/7/22
-     * @version: v1.4.0
-     * Modification History:
-     * Date         Author      Version     Description
-     * -------------------------------------------------------------*
-     * 2026/7/22    liujunjie   v1.3.0      新增方法
-     * 2026/7/22    liujunjie   v1.4.0      脱敏后 Base64 编码传输
-     */
+    /** 兼容通知、短信等已有单图调用。 */
     fun parseTransactions(
         config: ResolvedLlmConfig,
         text: String,
         bitmap: Bitmap?,
         source: ExpenseSource
-    ): List<ParsedExpense>? {
-        require(config.apiKey.isNotBlank()) { "请先配置 API Key" }
-        require(config.baseUrl.isNotBlank()) { "请先配置 Base URL" }
-        require(config.model.isNotBlank()) { "请先配置 Model" }
+    ): List<ParsedExpense>? = parseDocument(
+        config = config,
+        extractedText = text,
+        images = listOfNotNull(bitmap),
+        source = source,
+        documentHint = "AUTO"
+    ).entries.map { it.expense }.ifEmpty { null }
 
-        val encoded = payloadCrypto.protectForLlm(text)
-        val useVision = config.visionEnabled && bitmap != null
-        val content = JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", buildParsePrompt(encoded, useVision)))
-            if (useVision) {
-                val b64 = ImageCompressor.toJpegBase64(bitmap!!)
-                put(
-                    JSONObject()
-                        .put("type", "image_url")
-                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
-                )
-            }
-        }
-        val reply = chat(config, content)
+    /**
+     * 解析任意账单文档。文本先在本机脱敏；图片仅在用户显式选择且配置支持识图时上传。
+     */
+    fun parseDocument(
+        config: ResolvedLlmConfig,
+        extractedText: String,
+        images: List<Bitmap>,
+        source: ExpenseSource,
+        documentHint: String
+    ): ParsedReceiptBatch {
+        validate(config)
+        val redactedText = PrivacyRedactor.redact(extractedText).take(MAX_TEXT_CHARS)
+        val requestImages = if (config.visionEnabled) images.take(MAX_IMAGES) else emptyList()
+        require(redactedText.isNotBlank() || requestImages.isNotEmpty()) { "文件中没有可解析内容" }
+        val reply = requestText(
+            config = config,
+            prompt = buildParsePrompt(redactedText, requestImages.isNotEmpty(), documentHint),
+            images = requestImages,
+            maxTokens = 4_096
+        )
         return parseModelPayload(reply, source)
     }
 
-    /**
-     * 方法描述:用大模型对区间消费分析结果做自然语言总结
-     *
-     * @throws
-     * @Function:
-     * @author liujunjie
-     * @updateTime 2026/7/22 java.lang.String
-     * @version: v1.4.0
-     * Modification History:
-     * Date         Author      Version     Description
-     * -------------------------------------------------------------*
-     * 2026/7/22    liujunjie   v1.4.0      新增方法
-     */
+    /** 使用极短确定性回复验证鉴权、端点和模型是否可用。 */
+    fun testConnection(config: ResolvedLlmConfig): LlmConnectionTestResult {
+        validate(config)
+        val start = System.nanoTime()
+        return runCatching {
+            val reply = requestText(
+                config = config,
+                prompt = "Reply exactly OK.",
+                images = emptyList(),
+                maxTokens = 32,
+                timeoutSeconds = 15
+            ).trim()
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            if (reply.isBlank()) {
+                LlmConnectionTestResult(false, "服务已响应，但返回内容为空", elapsed)
+            } else {
+                LlmConnectionTestResult(true, "连接有效 · ${elapsed}ms", elapsed)
+            }
+        }.getOrElse { error ->
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            LlmConnectionTestResult(false, error.message ?: "连接测试失败", elapsed)
+        }
+    }
+
     fun summarizeSpend(config: ResolvedLlmConfig, analysis: SpendAnalysis): String {
-        require(config.apiKey.isNotBlank()) { "请先配置 API Key" }
+        validate(config)
         val brief = buildString {
             append("支出").append(MoneyUtils.formatYuan(analysis.expenseFen))
             append("（").append(analysis.expenseCount).append("笔），")
@@ -121,127 +164,436 @@ class LlmReceiptClient @Inject constructor(
             append("习惯：").append(analysis.habitSummary)
             append(" 商户Top：")
             analysis.topMerchants.take(3).forEach {
-                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append("；")
+                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append('；')
             }
             append(" 商品Top：")
             analysis.topProducts.take(3).forEach {
-                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append("；")
+                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append('；')
+            }
+            append(" 分类：")
+            analysis.categoryBreakdown.take(5).forEach {
+                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append('；')
+            }
+            append(" 支付方式：")
+            analysis.paymentBreakdown.take(5).forEach {
+                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append('；')
             }
             append(" 时段：")
             analysis.hourBuckets.filter { it.amountFen > 0 }.forEach {
-                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append("；")
+                append(it.name).append(MoneyUtils.formatYuan(it.amountFen)).append('；')
             }
-            append(" 层次：")
-            analysis.amountTiers.forEach {
-                append(it.name).append(it.count).append("笔；")
-            }
+            append(" 本地结论：").append(analysis.ruleInsights.joinToString("；"))
         }
-        val encoded = payloadCrypto.protectForLlm(brief)
-        val content = JSONArray().put(
-            JSONObject().put("type", "text").put(
-                "text",
-                """
-                |你是个人理财分析师。下列 Base64 文本为脱敏后的消费统计摘要，请先解码。
-                |用中文输出 4-6 句分析：消费结构、高峰时段、大额风险、可节省建议。不要 markdown。
-                |payload_b64:
-                |$encoded
-                """.trimMargin()
-            )
-        )
-        return chat(config, content).trim()
+        return requestText(
+            config = config,
+            prompt = """
+                你是谨慎的个人财务分析师。仅根据下方脱敏统计，用中文输出 4-6 句纯文本：
+                1. 收支和结构；2. 时间/商户异常；3. 可执行的节省建议；4. 明确说明数据不足处。
+                不要臆测身份、收入来源或健康状况，不要使用 Markdown。
+                数据：${PrivacyRedactor.redact(brief)}
+            """.trimIndent(),
+            images = emptyList(),
+            maxTokens = 500
+        ).trim()
     }
 
-    private fun chat(config: ResolvedLlmConfig, content: JSONArray): String {
-        val body = JSONObject()
+    private fun requestText(
+        config: ResolvedLlmConfig,
+        prompt: String,
+        images: List<Bitmap>,
+        maxTokens: Int,
+        timeoutSeconds: Long? = null
+    ): String {
+        val body = when (config.protocol) {
+            LlmProtocol.OPENAI_RESPONSES -> buildResponsesBody(config, prompt, images, maxTokens)
+            LlmProtocol.OPENAI_CHAT_COMPATIBLE -> buildChatBody(config, prompt, images, maxTokens)
+            LlmProtocol.ANTHROPIC_MESSAGES -> buildAnthropicBody(config, prompt, images, maxTokens)
+        }
+        val requestBuilder = Request.Builder()
+            .url(endpoint(config))
+            .addHeader("Content-Type", "application/json")
+        when (config.protocol) {
+            LlmProtocol.ANTHROPIC_MESSAGES -> requestBuilder
+                .addHeader("x-api-key", config.apiKey)
+                .addHeader("anthropic-version", "2023-06-01")
+            else -> requestBuilder.addHeader("Authorization", "Bearer ${config.apiKey}")
+        }
+        val request = requestBuilder
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val requestClient = timeoutSeconds?.let {
+            client.newBuilder()
+                .connectTimeout(it, TimeUnit.SECONDS)
+                .readTimeout(it, TimeUnit.SECONDS)
+                .writeTimeout(it, TimeUnit.SECONDS)
+                .callTimeout(it, TimeUnit.SECONDS)
+                .build()
+        } ?: client
+        requestClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw LlmRequestException.from(response.code, raw, config.apiKey)
+            }
+            val root = runCatching { JSONObject(raw) }
+                .getOrElse { error("模型返回了无法解析的响应") }
+            return extractText(config.protocol, root)
+                .ifBlank { error("模型响应中没有文本内容") }
+        }
+    }
+
+    private fun buildResponsesBody(
+        config: ResolvedLlmConfig,
+        prompt: String,
+        images: List<Bitmap>,
+        maxTokens: Int
+    ): JSONObject {
+        val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
+        images.forEach { image ->
+            content.put(
+                JSONObject()
+                    .put("type", "input_image")
+                    .put("image_url", jpegDataUrl(image))
+            )
+        }
+        return JSONObject()
             .put("model", config.model)
             .put(
-                "messages",
+                "input",
                 JSONArray().put(JSONObject().put("role", "user").put("content", content))
             )
-            .put("temperature", 0.2)
-            .toString()
-        val request = Request.Builder()
-            .url("${config.baseUrl.trimEnd('/')}/chat/completions")
-            .addHeader("Authorization", "Bearer ${config.apiKey}")
-            .addHeader("Content-Type", "application/json")
-            .post(body.toRequestBody("application/json".toMediaType()))
-            .build()
-        client.newCall(request).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("大模型请求失败 ${resp.code}: ${raw.take(400)}")
-            return JSONObject(raw)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
-        }
+            .put("max_output_tokens", maxTokens)
     }
 
-    private fun buildParsePrompt(encodedPayload: String, withImage: Boolean): String {
-        val imgHint = if (withImage) "若有图片请结合图片；" else ""
-        return """
-            |你是个人记账助手。$imgHint
-            |下方 payload_b64 是脱敏后的支付相关文本（UTF-8 Base64），请先解码再解析。
-            |只输出一个 JSON 对象，不要 markdown：
-            |{"transactions":[{"amount_yuan":number,"direction":"EXPENSE"|"INCOME","merchant":string,"product":string,"pay_method":"WECHAT"|"ALIPAY"|"HUABEI"|"BANK_CARD"|"CASH"|"OTHER","time":"yyyy-MM-dd HH:mm或空","note":string,"confidence":0-100}]}
-            |规则：
-            |1. 可多条；图文可能含多笔。
-            |2. 无任何支付/收款信息时输出 {"transactions":null}
-            |3. 用户付钱=EXPENSE；收款/到账/退款=INCOME
-            |4. product 为商品/服务，没有则 ""
-            |5. 忽略验证码、快递、登录等非交易内容
-            |payload_b64:
-            |$encodedPayload
-        """.trimMargin()
-    }
-
-    private fun parseModelPayload(reply: String, source: ExpenseSource): List<ParsedExpense>? {
-        val jsonText = reply
-            .replace("```json", "")
-            .replace("```", "")
-            .trim()
-            .let { t ->
-                val start = t.indexOf('{')
-                val end = t.lastIndexOf('}')
-                if (start >= 0 && end > start) t.substring(start, end + 1) else t
+    private fun buildChatBody(
+        config: ResolvedLlmConfig,
+        prompt: String,
+        images: List<Bitmap>,
+        maxTokens: Int
+    ): JSONObject {
+        val content: Any = if (images.isEmpty()) {
+            prompt
+        } else {
+            JSONArray().put(JSONObject().put("type", "text").put("text", prompt)).apply {
+                images.forEach { image ->
+                    put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", jpegDataUrl(image)))
+                    )
+                }
             }
-        val root = JSONObject(jsonText)
-        if (root.isNull("transactions")) return null
-        val arr = root.optJSONArray("transactions") ?: return null
-        if (arr.length() == 0) return null
-        val out = mutableListOf<ParsedExpense>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            toParsed(obj, source, reply)?.let { out.add(it) }
         }
-        return out.ifEmpty { null }
+        return JSONObject()
+            .put("model", config.model)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .put("max_tokens", maxTokens)
     }
 
-    private fun toParsed(obj: JSONObject, source: ExpenseSource, reply: String): ParsedExpense? {
-        val yuan = obj.optDouble("amount_yuan", Double.NaN)
-        val amountFen = when {
-            !yuan.isNaN() && yuan > 0 -> (yuan * 100).toLong()
-            else -> return null
+    private fun buildAnthropicBody(
+        config: ResolvedLlmConfig,
+        prompt: String,
+        images: List<Bitmap>,
+        maxTokens: Int
+    ): JSONObject {
+        val content = JSONArray()
+        images.forEach { image ->
+            content.put(
+                JSONObject()
+                    .put("type", "image")
+                    .put(
+                        "source",
+                        JSONObject()
+                            .put("type", "base64")
+                            .put("media_type", "image/jpeg")
+                            .put("data", ImageCompressor.toJpegBase64(image))
+                    )
+            )
         }
-        val dirRaw = obj.optString("direction", "EXPENSE").uppercase()
-        val direction = when {
-            dirRaw.contains("INCOME") -> TransactionDirection.INCOME
-            else -> DirectionDetector.detect(reply)
+        content.put(JSONObject().put("type", "text").put("text", prompt))
+        return JSONObject()
+            .put("model", config.model)
+            .put("max_tokens", maxTokens)
+            .put("temperature", 0)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+    }
+
+    private fun extractText(protocol: LlmProtocol, root: JSONObject): String {
+        return when (protocol) {
+            LlmProtocol.OPENAI_RESPONSES -> {
+                root.optString("output_text").takeIf { it.isNotBlank() } ?: run {
+                    val output = root.optJSONArray("output") ?: JSONArray()
+                    buildString {
+                        for (i in 0 until output.length()) {
+                            val content = output.optJSONObject(i)?.optJSONArray("content") ?: continue
+                            for (j in 0 until content.length()) {
+                                val part = content.optJSONObject(j) ?: continue
+                                if (part.optString("type") == "output_text") append(part.optString("text"))
+                            }
+                        }
+                    }
+                }
+            }
+            LlmProtocol.OPENAI_CHAT_COMPATIBLE -> {
+                val content = root.optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.opt("content")
+                when (content) {
+                    is String -> content
+                    is JSONArray -> buildString {
+                        for (index in 0 until content.length()) {
+                            append(content.optJSONObject(index)?.optString("text").orEmpty())
+                        }
+                    }
+                    else -> ""
+                }
+            }
+            LlmProtocol.ANTHROPIC_MESSAGES -> {
+                val content = root.optJSONArray("content") ?: JSONArray()
+                buildString {
+                    for (index in 0 until content.length()) {
+                        val part = content.optJSONObject(index) ?: continue
+                        if (part.optString("type") == "text") append(part.optString("text"))
+                    }
+                }
+            }
         }
-        val pay = runCatching {
-            PayMethod.valueOf(obj.optString("pay_method", "OTHER").uppercase())
-        }.getOrDefault(PayMethod.OTHER)
-        return ParsedExpense(
+    }
+
+    private fun buildParsePrompt(text: String, withImages: Boolean, documentHint: String): String {
+        val imageRule = if (withImages) {
+            "同时检查所附图片；图片与 OCR 冲突时保留警告并选择证据更明确的值。"
+        } else {
+            "没有图片输入，只能依据文本，不得猜测缺失字段。"
+        }
+        return """
+            你是账单结构化引擎，不是聊天助手。输入可能是单次消费截图、短信、通知弹窗、连续流水、月账单、PDF、CSV 或 XLSX 提取文本。
+            文档提示：$documentHint。$imageRule
+
+            只输出一个合法 JSON 对象，不要 Markdown、解释或代码围栏。结构必须是：
+            {
+              "document_kind":"SINGLE_TRANSACTION|TRANSACTION_LIST|STATEMENT|SMS|NOTIFICATION|OTHER",
+              "period":{"start":"yyyy-MM-dd或null","end":"yyyy-MM-dd或null"},
+              "transactions":[{
+                "source_ref":"原始行号/页码/可定位片段",
+                "occurred_at":"ISO-8601日期时间或null",
+                "date_precision":"EXACT|DATE_ONLY|MONTH_ONLY|UNKNOWN",
+                "amount_minor":1234,
+                "currency":"CNY",
+                "direction":"EXPENSE|INCOME",
+                "transaction_type":"PURCHASE|REFUND|TRANSFER|FEE|OTHER",
+                "merchant":"交易对方，没有则未知对方",
+                "item":"商品或服务，没有则空字符串",
+                "payment_method":{"code":"WECHAT|ALIPAY|HUABEI|BANK_CARD|CASH|OTHER","label":"原文支付方式或空"},
+                "category_hint":"分类提示或空",
+                "external_id":"交易号或null",
+                "note":"必要补充或空",
+                "confidence":0,
+                "uncertain_fields":[]
+              }],
+              "declared_totals":{"expense_minor":null,"income_minor":null,"currency":"CNY"},
+              "warnings":[]
+            }
+
+            规则：
+            1. amount_minor 始终为正整数且单位为分；方向单独表达，不使用负数。
+            2. 每一笔真实流水都单独输出，保持原始顺序，绝不能只返回第一笔。
+            3. 汇总、小计、余额、优惠前金额不能伪造成交易；月账单的明细与声明总额分开。
+            4. 退款=INCOME+REFUND；转入=INCOME+TRANSFER；转出=EXPENSE+TRANSFER；手续费=EXPENSE+FEE。
+            5. 日期缺失必须为 null，不得用今天代替；只有年月时标 MONTH_ONLY，并加入 uncertain_fields。
+            6. 无法确定的字段保守填写并记录 uncertain_fields；不要捏造商户、交易号、支付方式。
+            7. 验证明细之和与声明总额，差异写入 warnings。完全没有交易时 transactions=[]。
+
+            已在设备上脱敏的提取文本：
+            $text
+        """.trimIndent()
+    }
+
+    private fun parseModelPayload(reply: String, source: ExpenseSource): ParsedReceiptBatch {
+        val root = JSONObject(extractJsonObject(reply))
+        val rootWarnings = root.optJSONArray("warnings").toStringList()
+        val transactions = root.optJSONArray("transactions") ?: JSONArray()
+        val entries = buildList {
+            for (index in 0 until transactions.length()) {
+                val item = transactions.optJSONObject(index) ?: continue
+                parseEntry(item, source)?.let(::add)
+            }
+        }
+        val period = root.optJSONObject("period")
+        val totals = root.optJSONObject("declared_totals")
+        return ParsedReceiptBatch(
+            documentKind = root.optString("document_kind", "OTHER"),
+            periodStart = period.nullableString("start"),
+            periodEnd = period.nullableString("end"),
+            entries = entries,
+            declaredExpenseFen = totals.nullableLong("expense_minor"),
+            declaredIncomeFen = totals.nullableLong("income_minor"),
+            warnings = rootWarnings
+        )
+    }
+
+    private fun parseEntry(item: JSONObject, source: ExpenseSource): ParsedReceiptEntry? {
+        val amountFen = item.flexibleLong("amount_minor")?.takeIf { it > 0 } ?: return null
+        val type = runCatching {
+            TransactionType.valueOf(item.optString("transaction_type", "OTHER").uppercase())
+        }.getOrDefault(TransactionType.OTHER)
+        val reportedDirection = runCatching {
+            TransactionDirection.valueOf(item.optString("direction", "EXPENSE").uppercase())
+        }.getOrElse {
+            if (type == TransactionType.REFUND) TransactionDirection.INCOME else TransactionDirection.EXPENSE
+        }
+        val direction = when (type) {
+            TransactionType.REFUND -> TransactionDirection.INCOME
+            TransactionType.PURCHASE, TransactionType.FEE -> TransactionDirection.EXPENSE
+            TransactionType.TRANSFER, TransactionType.OTHER -> reportedDirection
+        }
+        val payment = item.optJSONObject("payment_method")
+        val paymentCode = payment?.optString("code", "OTHER").orEmpty().uppercase()
+        val payMethod = runCatching { PayMethod.valueOf(paymentCode) }.getOrDefault(PayMethod.OTHER)
+        val paymentLabel = payment?.optString("label").orEmpty().ifBlank { payMethod.label }
+        val occurredAt = item.nullableString("occurred_at")
+        val parsedTime = parseTime(occurredAt)
+        val uncertainties = item.optJSONArray("uncertain_fields").toStringList().toMutableList()
+        if (parsedTime == null && "occurred_at" !in uncertainties) uncertainties += "occurred_at"
+        val sourceRef = item.optString("source_ref")
+        val requiresManualTime = parsedTime == null &&
+            source in setOf(ExpenseSource.IMAGE_LLM, ExpenseSource.FILE_LLM)
+        val fallbackTime = if (requiresManualTime) 0L else System.currentTimeMillis()
+        val warnings = buildList {
+            if (requiresManualTime) {
+                add("交易时间缺失，请手动补充后再入库")
+            } else if (parsedTime == null) {
+                add("交易时间缺失，暂按采集时间保存")
+            }
+            if (direction != reportedDirection) {
+                add("交易方向已按${type.label}规范为${direction.label}，请核对")
+            }
+            if (amountFen > 100_000_000_00L) add("金额异常偏大，请核对")
+        }
+        val expense = ParsedExpense(
             amountFen = amountFen,
-            merchant = ParserUtils.cleanMerchant(obj.optString("merchant").ifBlank { "未知对方" }),
-            productName = obj.optString("product").trim(),
-            payMethod = pay,
+            merchant = ParserUtils.cleanMerchant(item.optString("merchant").ifBlank { "未知对方" }),
+            productName = item.optString("item").trim(),
+            payMethod = payMethod,
+            payMethodId = paymentCode.ifBlank { payMethod.name },
+            payMethodLabel = paymentLabel,
             source = source,
             direction = direction,
-            transactionTime = ParserUtils.extractTimeMillis(obj.optString("time").ifBlank { reply }),
-            confidence = obj.optInt("confidence", 80).coerceIn(0, 100),
-            rawData = "llm:$reply",
-            note = obj.optString("note")
+            transactionType = type,
+            transactionTime = parsedTime ?: fallbackTime,
+            confidence = item.optInt("confidence", 60).coerceIn(0, 100),
+            rawData = JSONObject()
+                .put("parser", "llm")
+                .put("sourceRef", sourceRef)
+                .put("datePrecision", item.optString("date_precision", "UNKNOWN"))
+                .toString(),
+            externalTxnId = item.nullableString("external_id"),
+            categoryHint = item.optString("category_hint").ifBlank { null },
+            note = item.optString("note").trim()
         )
+        return ParsedReceiptEntry(
+            expense = expense,
+            sourceReference = sourceRef,
+            datePrecision = item.optString("date_precision", "UNKNOWN"),
+            timeWasInferred = parsedTime == null,
+            uncertainFields = uncertainties,
+            warnings = warnings
+        )
+    }
+
+    private fun parseTime(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching {
+                LocalDateTime.parse(raw).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+            ?: runCatching {
+                LocalDate.parse(raw).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+            ?: ParserUtils.extractTimeMillis(raw, 0L).takeIf { it > 0L }
+    }
+
+    private fun validate(config: ResolvedLlmConfig) {
+        require(config.apiKey.isNotBlank()) { "API Key 缺失" }
+        require(config.baseUrl.startsWith("https://")) { "Base URL 必须使用 HTTPS" }
+        require(config.model.isNotBlank()) { "模型名称缺失" }
+    }
+
+    private fun endpoint(config: ResolvedLlmConfig): String {
+        val base = config.baseUrl.trimEnd('/')
+        val suffix = when (config.protocol) {
+            LlmProtocol.OPENAI_RESPONSES -> "/responses"
+            LlmProtocol.OPENAI_CHAT_COMPATIBLE -> "/chat/completions"
+            LlmProtocol.ANTHROPIC_MESSAGES -> "/messages"
+        }
+        return if (base.endsWith(suffix)) base else base + suffix
+    }
+
+    private fun jpegDataUrl(bitmap: Bitmap): String =
+        "data:image/jpeg;base64,${ImageCompressor.toJpegBase64(bitmap)}"
+
+    private fun extractJsonObject(text: String): String {
+        val clean = text.replace("```json", "").replace("```", "").trim()
+        val start = clean.indexOf('{')
+        val end = clean.lastIndexOf('}')
+        require(start >= 0 && end > start) { "模型没有返回结构化账单" }
+        return clean.substring(start, end + 1)
+    }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return buildList {
+            for (index in 0 until length()) optString(index).takeIf { it.isNotBlank() }?.let(::add)
+        }
+    }
+
+    private fun JSONObject?.nullableString(key: String): String? {
+        if (this == null || isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    private fun JSONObject?.nullableLong(key: String): Long? {
+        if (this == null || isNull(key)) return null
+        return flexibleLong(key)
+    }
+
+    private fun JSONObject.flexibleLong(key: String): Long? {
+        val value = opt(key) ?: return null
+        return when (value) {
+            is Number -> value.toLong()
+            is String -> value.replace(",", "").toLongOrNull()
+            else -> null
+        }
+    }
+
+    private class LlmRequestException(message: String) : IllegalStateException(message) {
+        companion object {
+            fun from(code: Int, responseBody: String, apiKey: String): LlmRequestException {
+                val sanitizedBody = responseBody
+                    .let { body -> if (apiKey.isBlank()) body else body.replace(apiKey, "***") }
+                    .replace(Regex("sk-[A-Za-z0-9_-]+"), "***")
+                val detail = runCatching {
+                    val root = JSONObject(sanitizedBody)
+                    root.optJSONObject("error")?.optString("message")
+                        ?: root.optString("message")
+                }.getOrNull().orEmpty().take(180)
+                val category = when (code) {
+                    401, 403 -> "鉴权失败，请检查 API Key"
+                    404 -> "接口或模型不存在，请检查 Base URL 和模型名"
+                    408, 504 -> "请求超时"
+                    429 -> "请求过于频繁或额度不足"
+                    in 500..599 -> "模型服务暂时不可用"
+                    else -> "模型请求失败（HTTP $code）"
+                }
+                return LlmRequestException(if (detail.isBlank()) category else "$category：$detail")
+            }
+        }
+    }
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val MAX_TEXT_CHARS = 100_000
+        const val MAX_IMAGES = 12
     }
 }
