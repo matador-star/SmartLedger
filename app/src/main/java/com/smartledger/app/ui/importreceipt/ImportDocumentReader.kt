@@ -313,7 +313,7 @@ class ImportDocumentReader @Inject constructor(
 
     private fun newDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = false
-        isXIncludeAware = false
+        // Android 的内置 JAXP 实现不支持 setXIncludeAware，即使传 false 也会抛 UnsupportedOperationException。
         isExpandEntityReferences = false
         setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         setFeature("http://xml.org/sax/features/external-general-entities", false)
