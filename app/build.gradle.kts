@@ -68,5 +68,7 @@ dependencies {
     implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.okhttp)
     ksp(libs.hilt.compiler)
+    // Statistics date-range and analyzer tests. @author liujunjie
+    testImplementation(kotlin("test"))
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
