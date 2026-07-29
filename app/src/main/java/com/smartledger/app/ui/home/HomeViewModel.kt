@@ -2,9 +2,11 @@ package com.smartledger.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.smartledger.core.common.time.DayRange
 import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.model.CategorySpend
 import com.smartledger.core.model.Expense
+import com.smartledger.core.model.TransactionDirection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,15 +53,17 @@ class HomeViewModel @Inject constructor(
     private val repository: ExpenseRepository
 ) : ViewModel() {
 
+    private val todayStart = DayRange.startOfTodayMillis()
+    private val tomorrowStart = DayRange.startOfTomorrowMillis()
+
     val uiState: StateFlow<HomeUiState> = combine(
-        repository.observeTodayTotalFen(),
-        repository.observeTodayCount(),
-        repository.observeTodayCategorySpend(),
+        repository.observeTotalFenByDirection(todayStart, tomorrowStart, TransactionDirection.EXPENSE),
+        repository.observeCategorySpendByDirection(todayStart, tomorrowStart, TransactionDirection.EXPENSE),
         repository.observeTodayExpenses()
-    ) { total, count, categories, expenses ->
+    ) { total, categories, expenses ->
         HomeUiState(
             todayTotalFen = total,
-            todayCount = count,
+            todayCount = expenses.count { it.direction == TransactionDirection.EXPENSE },
             categorySpend = categories,
             expenses = expenses
         )
