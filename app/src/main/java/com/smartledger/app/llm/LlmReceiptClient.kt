@@ -86,6 +86,10 @@ data class StructuredCorrectionResult(
     val warnings: List<String>
 )
 
+/** 结构化纠偏批次按 100 笔切分，兼顾中转站请求次数与单次 JSON 响应大小。 @author liujunjie */
+internal fun <T> buildStructuredCorrectionBatches(entries: List<T>): List<List<T>> =
+    entries.chunked(STRUCTURED_CORRECTION_BATCH_SIZE)
+
 /**
  * 三种主流协议的统一客户端，负责账单结构化解析和统计摘要。
  *
@@ -156,12 +160,15 @@ class LlmReceiptClient @Inject constructor() {
     fun correctStructuredTransactions(
         config: ResolvedLlmConfig,
         entries: List<ParsedExpense>,
-        categoryNames: List<String>
+        categoryNames: List<String>,
+        onBatchStart: (current: Int, total: Int) -> Unit = { _, _ -> }
     ): StructuredCorrectionResult {
         validate(config)
         val corrections = mutableListOf<StructuredTransactionCorrection>()
         val warnings = mutableListOf<String>()
-        entries.withIndex().chunked(STRUCTURED_CORRECTION_BATCH_SIZE).forEachIndexed { batchIndex, batch ->
+        val batches = buildStructuredCorrectionBatches(entries.withIndex().toList())
+        batches.forEachIndexed { batchIndex, batch ->
+            onBatchStart(batchIndex + 1, batches.size)
             runCatching {
                 val input = JSONArray()
                 batch.forEach { indexed ->
@@ -181,7 +188,7 @@ class LlmReceiptClient @Inject constructor() {
                     config = config,
                     prompt = buildStructuredCorrectionPrompt(input, categoryNames),
                     images = emptyList(),
-                    maxTokens = 4_096
+                    maxTokens = STRUCTURED_CORRECTION_MAX_TOKENS
                 )
                 parseStructuredCorrections(reply)
             }.onSuccess(corrections::addAll).onFailure { error ->
@@ -489,6 +496,7 @@ class LlmReceiptClient @Inject constructor() {
         4. direction 仅可为 EXPENSE、INCOME 或 null；退款为 INCOME+REFUND。
         5. 不得把提现、充值、账户互转、信用卡还款判断为日常消费。
         6. 不确定时返回 null，不得臆造商户或商品。
+        7. 省略值为 null 的字段，reason 不超过 12 个汉字，以减少响应长度。
 
         待纠偏记录：${PrivacyRedactor.redact(entries.toString())}
     """.trimIndent()
@@ -710,6 +718,9 @@ class LlmReceiptClient @Inject constructor() {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val MAX_TEXT_CHARS = 100_000
         const val MAX_IMAGES = 12
-        const val STRUCTURED_CORRECTION_BATCH_SIZE = 50
     }
 }
+
+/** 292 笔账单由原先 6 次请求降为 3 次；16K 输出上限为 100 笔完整纠偏保留余量。 @author liujunjie */
+private const val STRUCTURED_CORRECTION_BATCH_SIZE = 100
+private const val STRUCTURED_CORRECTION_MAX_TOKENS = 16_384

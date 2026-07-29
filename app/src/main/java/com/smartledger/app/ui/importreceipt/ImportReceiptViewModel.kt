@@ -22,6 +22,7 @@ import com.smartledger.core.model.TransactionDirection
 import com.smartledger.core.model.TransactionType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,9 @@ enum class ImportStage {
     REVIEW,
     SAVING
 }
+
+/** 导入页可见反馈类型，用颜色区分进行中、成功与失败。 @author liujunjie */
+enum class ImportMessageType { INFO, SUCCESS, ERROR }
 
 /**
  * 一条可逐项修正的导入草稿。
@@ -94,6 +98,7 @@ data class ImportUiState(
     val aiCorrecting: Boolean = false,
     val batchWarnings: List<String> = emptyList(),
     val message: String = "",
+    val messageType: ImportMessageType = ImportMessageType.INFO,
     val saved: Boolean = false
 ) {
     val selectedDraft: ImportTransactionDraft?
@@ -160,13 +165,19 @@ class ImportReceiptViewModel @Inject constructor(
                             aiCorrecting = false,
                             batchWarnings = emptyList(),
                             message = "文件已选择，点击解析后再审阅",
+                            messageType = ImportMessageType.INFO,
                             saved = false
                         )
                     }
                     refreshModelStatus()
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(message = error.message ?: "无法读取文件") }
+                    _uiState.update {
+                        it.copy(
+                            message = "文件读取失败：${error.message ?: "无法读取文件"}",
+                            messageType = ImportMessageType.ERROR
+                        )
+                    }
                 }
         }
     }
@@ -185,14 +196,23 @@ class ImportReceiptViewModel @Inject constructor(
     /** 结构化表格本地优先；图片/PDF 等非结构化来源才由模型优先解析。 @author liujunjie */
     fun parseSelected() {
         val document = _uiState.value.document ?: return
-        _uiState.update { it.copy(stage = ImportStage.PARSING, message = "正在本地提取内容…") }
+        _uiState.update {
+            it.copy(
+                stage = ImportStage.PARSING,
+                message = "正在本地提取内容…",
+                messageType = ImportMessageType.INFO
+            )
+        }
         viewModelScope.launch {
             var content: ImportedDocumentContent? = null
             try {
                 content = withContext(Dispatchers.IO) { documentReader.read(document) }
                 val pageTexts = content.images.mapIndexed { index, bitmap ->
                     _uiState.update {
-                        it.copy(message = "正在识别第 ${index + 1}/${content.images.size} 页…")
+                        it.copy(
+                            message = "正在识别第 ${index + 1}/${content.images.size} 页…",
+                            messageType = ImportMessageType.INFO
+                        )
                     }
                     ocrEngine.recognize(bitmap)
                 }
@@ -229,7 +249,9 @@ class ImportReceiptViewModel @Inject constructor(
 
                 var modelFailure: String? = null
                 val modelBatch = if (tableResult?.entries.isNullOrEmpty() && modelReady) {
-                    _uiState.update { it.copy(message = "正在使用 ${config.name} 解析…") }
+                    _uiState.update {
+                        it.copy(message = "正在使用 ${config.name} 解析…", messageType = ImportMessageType.INFO)
+                    }
                     runCatching {
                         withContext(Dispatchers.IO) {
                             llmClient.parseDocument(
@@ -303,12 +325,18 @@ class ImportReceiptViewModel @Inject constructor(
                         structuredImport = usedStructuredLocal,
                         aiCorrecting = false,
                         batchWarnings = batchWarnings.distinct(),
-                        message = "识别到 ${drafts.size} 笔，请逐项核对后确认入库"
+                        message = "解析成功：已识别 ${drafts.size} 笔；尚未入库，请核对后点击确认",
+                        messageType = ImportMessageType.SUCCESS
                     )
                 }
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(stage = ImportStage.READY, aiCorrecting = false, message = error.message ?: "解析失败")
+                    it.copy(
+                        stage = ImportStage.READY,
+                        aiCorrecting = false,
+                        message = "解析失败：${error.message ?: "未知错误"}",
+                        messageType = ImportMessageType.ERROR
+                    )
                 }
             } finally {
                 content?.images?.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
@@ -340,10 +368,18 @@ class ImportReceiptViewModel @Inject constructor(
         if (!state.structuredImport || state.drafts.isEmpty() || state.aiCorrecting) return
         val config = llmSettings.resolve()
         if (config.apiKey.isBlank() || config.baseUrl.isBlank() || config.model.isBlank()) {
-            _uiState.update { it.copy(message = "请先配置可用的大模型") }
+            _uiState.update {
+                it.copy(message = "AI 纠偏失败：请先配置可用的大模型", messageType = ImportMessageType.ERROR)
+            }
             return
         }
-        _uiState.update { it.copy(aiCorrecting = true, message = "正在分批进行 AI 语义纠偏…") }
+        _uiState.update {
+            it.copy(
+                aiCorrecting = true,
+                message = "正在分批进行 AI 语义纠偏…",
+                messageType = ImportMessageType.INFO
+            )
+        }
         viewModelScope.launch {
             val current = _uiState.value
             val semanticInputs = current.drafts.map { draft ->
@@ -359,7 +395,15 @@ class ImportReceiptViewModel @Inject constructor(
                 llmClient.correctStructuredTransactions(
                     config = config,
                     entries = semanticInputs,
-                    categoryNames = current.categories.map(Category::name)
+                    categoryNames = current.categories.map(Category::name),
+                    onBatchStart = { currentBatch, totalBatches ->
+                        _uiState.update {
+                            it.copy(
+                                message = "正在进行 AI 语义纠偏（$currentBatch/$totalBatches 批）…",
+                                messageType = ImportMessageType.INFO
+                            )
+                        }
+                    }
                 )
             }
             val correctionByIndex = result.corrections.associateBy { it.index }
@@ -392,7 +436,8 @@ class ImportReceiptViewModel @Inject constructor(
                     aiCorrecting = false,
                     parserLabel = "本地结构化解析 · AI 语义纠偏",
                     batchWarnings = (latest.batchWarnings + result.warnings).distinct(),
-                    message = "AI 已检查 ${latest.drafts.size} 笔；金额、时间、币种和交易号保持本地原值"
+                    message = "AI 纠偏完成：已检查 ${latest.drafts.size} 笔；事实字段保持本地原值",
+                    messageType = if (result.warnings.isEmpty()) ImportMessageType.SUCCESS else ImportMessageType.ERROR
                 )
             }
         }
@@ -414,7 +459,8 @@ class ImportReceiptViewModel @Inject constructor(
             it.copy(
                 drafts = updated,
                 selectedIndex = state.selectedIndex.coerceAtMost(updated.lastIndex.coerceAtLeast(0)),
-                message = if (updated.isEmpty()) "批次中已没有账单" else "已从本批次移除"
+                message = if (updated.isEmpty()) "批次中已没有账单" else "已从本批次移除",
+                messageType = ImportMessageType.INFO
             )
         }
     }
@@ -458,7 +504,11 @@ class ImportReceiptViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { catalogRepository.addCategory(name) }
                 .onSuccess { category -> updateCategory(category.id) }
-                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增分类失败") } }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = "新增分类失败：${error.message ?: "未知错误"}", messageType = ImportMessageType.ERROR)
+                    }
+                }
         }
     }
 
@@ -466,7 +516,11 @@ class ImportReceiptViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { catalogRepository.addPaymentSource(name) }
                 .onSuccess(::updatePayment)
-                .onFailure { error -> _uiState.update { it.copy(message = error.message ?: "新增支付方式失败") } }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = "新增支付方式失败：${error.message ?: "未知错误"}", messageType = ImportMessageType.ERROR)
+                    }
+                }
         }
     }
 
@@ -474,10 +528,18 @@ class ImportReceiptViewModel @Inject constructor(
     fun confirmBatch() {
         val state = _uiState.value
         if (state.drafts.isEmpty()) {
-            _uiState.update { it.copy(message = "没有可入库账单") }
+            _uiState.update {
+                it.copy(message = "导入失败：没有可入库账单", messageType = ImportMessageType.ERROR)
+            }
             return
         }
-        _uiState.update { it.copy(stage = ImportStage.SAVING, message = "正在写入 ${state.drafts.size} 笔…") }
+        _uiState.update {
+            it.copy(
+                stage = ImportStage.SAVING,
+                message = "正在写入 ${state.drafts.size} 笔…",
+                messageType = ImportMessageType.INFO
+            )
+        }
         viewModelScope.launch {
             runCatching {
                 val parsed = state.drafts.map(::validateAndBuild)
@@ -489,11 +551,22 @@ class ImportReceiptViewModel @Inject constructor(
                 }
             }.onSuccess {
                 _uiState.update {
-                    it.copy(saved = true, stage = ImportStage.REVIEW, message = "已入库 ${state.drafts.size} 笔")
+                    it.copy(
+                        saved = false,
+                        stage = ImportStage.REVIEW,
+                        message = "导入成功：已入库 ${state.drafts.size} 笔账单",
+                        messageType = ImportMessageType.SUCCESS
+                    )
                 }
+                delay(SUCCESS_FEEDBACK_MILLIS)
+                _uiState.update { it.copy(saved = true) }
             }.onFailure { error ->
                 _uiState.update {
-                    it.copy(stage = ImportStage.REVIEW, message = error.message ?: "批量入库失败，未写入任何账单")
+                    it.copy(
+                        stage = ImportStage.REVIEW,
+                        message = "导入失败：${error.message ?: "批量入库失败，未写入任何账单"}",
+                        messageType = ImportMessageType.ERROR
+                    )
                 }
             }
         }
@@ -583,6 +656,7 @@ class ImportReceiptViewModel @Inject constructor(
 
     companion object {
         private const val EDITOR_TIME_PATTERN = "yyyy-MM-dd HH:mm"
+        private const val SUCCESS_FEEDBACK_MILLIS = 1_200L
         private val FULL_DATE_TIME_PATTERN = Regex(
             """\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日\s]+\d{1,2}:\d{2}"""
         )

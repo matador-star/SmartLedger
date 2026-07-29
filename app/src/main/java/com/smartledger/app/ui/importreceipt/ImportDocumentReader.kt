@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.w3c.dom.Element
+import org.w3c.dom.Document
 import org.apache.poi.hssf.usermodel.HSSFWorkbook
 import org.apache.poi.ss.usermodel.DataFormatter
 import java.io.ByteArrayInputStream
@@ -266,7 +267,7 @@ class ImportDocumentReader @Inject constructor(
     }
 
     private fun parseSharedStrings(xml: ByteArray): List<String> {
-        val doc = newDocumentBuilder().parse(ByteArrayInputStream(xml))
+        val doc = parseXml(xml)
         val items = doc.getElementsByTagName("si")
         return buildList {
             for (index in 0 until items.length) {
@@ -280,7 +281,7 @@ class ImportDocumentReader @Inject constructor(
     }
 
     private fun parseSheet(xml: ByteArray, shared: List<String>): String {
-        val doc = newDocumentBuilder().parse(ByteArrayInputStream(xml))
+        val doc = parseXml(xml)
         val rows = doc.getElementsByTagName("row")
         return buildString {
             for (rowIndex in 0 until rows.length) {
@@ -311,14 +312,14 @@ class ImportDocumentReader @Inject constructor(
         return letters.fold(0) { value, char -> value * 26 + (char - 'A' + 1) } - 1
     }
 
-    private fun newDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = false
-        // Android 的内置 JAXP 实现不支持 setXIncludeAware，即使传 false 也会抛 UnsupportedOperationException。
-        isExpandEntityReferences = false
-        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        setFeature("http://xml.org/sax/features/external-general-entities", false)
-        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-    }.newDocumentBuilder()
+    /** Android JAXP 不保证支持安全特性开关；解析前直接拒绝实体声明，再使用基础 DOM。 @author liujunjie */
+    private fun parseXml(xml: ByteArray): Document {
+        val source = String(xml, Charsets.UTF_8)
+        require(!UNSAFE_XML_DECLARATION.containsMatchIn(source)) { "XLSX 包含不安全的 XML 实体声明" }
+        return DocumentBuilderFactory.newInstance()
+            .newDocumentBuilder()
+            .parse(ByteArrayInputStream(xml))
+    }
 
     private fun readZipEntryLimited(zip: ZipInputStream, limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
@@ -363,6 +364,7 @@ class ImportDocumentReader @Inject constructor(
             0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
             0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte()
         )
+        val UNSAFE_XML_DECLARATION = Regex("<!\\s*(DOCTYPE|ENTITY)", RegexOption.IGNORE_CASE)
         val CSV_MIME_TYPES = setOf("text/csv", "text/comma-separated-values", "application/csv")
     }
 }

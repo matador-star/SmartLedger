@@ -23,8 +23,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -204,7 +207,7 @@ fun ImportReceiptScreen(
             }
 
             if (state.message.isNotBlank()) {
-                Text(state.message, color = MaterialTheme.colorScheme.primary)
+                ImportFeedbackBanner(state.message, state.messageType)
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -231,6 +234,43 @@ fun ImportReceiptScreen(
                 showNewPayment = false
             }
         )
+    }
+}
+
+/** 蓝色成功块、红色错误块和普通进度块，明确区分“解析完成”与“已正式入库”。 @author liujunjie */
+@Composable
+private fun ImportFeedbackBanner(message: String, type: ImportMessageType) {
+    val containerColor: Color
+    val contentColor: Color
+    val icon = when (type) {
+        ImportMessageType.SUCCESS -> {
+            containerColor = Color(0xFFD8EAFE)
+            contentColor = Color(0xFF0B57D0)
+            Icons.Default.CheckCircle
+        }
+        ImportMessageType.ERROR -> {
+            containerColor = MaterialTheme.colorScheme.errorContainer
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+            Icons.Default.ErrorOutline
+        }
+        ImportMessageType.INFO -> {
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            Icons.Default.Info
+        }
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = contentColor)
+            Text(message, color = contentColor, fontWeight = FontWeight.Medium)
+        }
     }
 }
 

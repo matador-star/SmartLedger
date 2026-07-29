@@ -37,8 +37,9 @@
 24. **外币账单**：识别 CNY/USD/JPY/EUR/GBP/HKD/AUD/CAD/KRW/SGD/THB；原币和人民币参考换算分开保存，按交易日从 Frankfurter 获取参考汇率，失败时外币不计入人民币统计。v5→v6 会根据原始文本纠正旧外币记录，其中 JPY/KRW 从旧的人民币“分”语义恢复为零小数原币整数。
 25. **银行跨来源去重**：短信也进入 20 秒关联队列；95555/招商银行/cmb 等发送方与 App 包名映射到同一机构，金额、币种、方向和时间匹配后自动合并或请求人工确认。v5→v6 会清理严格命中的历史 SMS + 通知/无障碍副本并重绑 raw 记录。
 26. **Excel 导入**：支持 XLS 与 XLSX；按文件魔数兼容实际为 UTF-8 表格文本的微信“Excel”；修复 XLSX 空列错位，并可越过顶部说明行查找真实表头。
-27. **结构化账单本地优先**：金额、时间、币种、交易号等事实字段由本地锁定；可选 AI 每 50 笔分批纠正商户、商品、分类和交易语义，失败保留本地结果。微信提现、信用卡还款等中性资金流跳过并提示，不误算消费。脱敏函数不再隐式截断长文本。
-28. **Android XLSX 兼容**：真机 JAXP 不支持 `setXIncludeAware`；XLSX 自定义 XML 读取器不得调用该方法，避免 `This parser does not support specification "Unknown" version "0.0"`。
+27. **结构化账单本地优先**：金额、时间、币种、交易号等事实字段由本地锁定；可选 AI 每 100 笔分批纠正商户、商品、分类和交易语义，单次最大响应 16384 token，292 笔只需三批并显示批次进度；失败保留本地结果。微信提现、信用卡还款等中性资金流跳过并提示，不误算消费。脱敏函数不再隐式截断长文本。
+28. **Android XLSX 兼容**：真机 JAXP 既可能不支持 `setXIncludeAware`，也可能不支持 Apache XML `setFeature`；解析前直接拒绝 `DOCTYPE`/`ENTITY`，再使用基础 DOM，避免 Android 专属兼容错误。
+29. **导入状态反馈**：解析成功使用蓝色提示并明确“尚未入库”；解析/入库失败使用红色提示；确认入库成功后展示成功状态 1.2 秒再返回，避免用户无法判断操作结果。
 
 ## 关键代码
 - `privacy/PayloadCrypto`、`PrivacyRedactor`
@@ -88,10 +89,11 @@
 - 1.5.0+（未升版）: Room v6 外币原币/人民币换算；银行短信纳入 20 秒跨来源去重；微信 XLS/XLSX 导入兼容增强。
 - 1.5.0+（未升版）: 结构化账单改为本地事实解析 + 可选 AI 分批语义纠偏；跳过中性资金流；新增产品展望与 Agent 工作约定。
 - 1.5.0+（未升版）: 修复 Android 真机 XLSX 解析器因 `setXIncludeAware` 不受支持而报错。
+- 1.5.0+（未升版）: 修复真机不支持 XML feature 的二次兼容问题；导入页区分解析成功、入库成功和失败状态；结构化 AI 纠偏改为每批 100 笔、最大输出 16384 token，并显示批次进度。
 
 ## 最近验证（2026-07-30）
 - 命令：`./gradlew :app:compileDebugKotlin :app:testDebugUnitTest`
-- 结果：`BUILD SUCCESSFUL`，编译及 23 项单元测试通过。
+- 结果：`BUILD SUCCESSFUL`，编译及 24 项单元测试通过。
 - 命令：`./gradlew :app:lintDebug`
 - 结果：`BUILD SUCCESSFUL`，Android Lint 通过。
 - 按项目约定未执行 `assembleDebug`，未为本次修改生成或复制 APK。
