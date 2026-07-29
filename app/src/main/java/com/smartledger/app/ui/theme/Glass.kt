@@ -2,6 +2,7 @@ package com.smartledger.app.ui.theme
 
 import android.net.Uri
 import android.widget.ImageView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,9 +25,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
+import com.smartledger.app.ui.appearance.BuiltInBackground
 import com.smartledger.app.ui.appearance.UiAppearance
 
 /**
@@ -70,6 +74,17 @@ fun SmartLedgerBackdrop(
                 radius = size.minDimension * 0.35f,
                 center = Offset(size.width * 0.86f, size.height * 0.90f)
             )
+        }
+        if (appearance.backgroundImageUri == null) {
+            BuiltInBackground.fromId(appearance.builtInBackgroundId)?.let { background ->
+                Image(
+                    painter = painterResource(background.drawableResId),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = appearance.backgroundImageOpacity,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         appearance.backgroundImageUri?.let { uriText ->
             val context = LocalContext.current
@@ -117,23 +132,35 @@ fun GlassCard(
 fun CompactTopBar(
     title: String,
     subtitle: String? = null,
+    prominent: Boolean = false,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(if (prominent) 50.dp else 40.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         navigationIcon?.invoke()
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                style = if (prominent) {
+                    MaterialTheme.typography.titleLarge
+                } else {
+                    MaterialTheme.typography.titleMedium
+                }
+            )
             subtitle?.let {
                 Text(
                     it,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = if (prominent) {
+                        MaterialTheme.typography.bodySmall
+                    } else {
+                        MaterialTheme.typography.labelSmall
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

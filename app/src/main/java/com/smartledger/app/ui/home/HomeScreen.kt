@@ -13,13 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SwipeToDismissBox
@@ -82,14 +77,7 @@ fun HomeScreen(
             CompactTopBar(
                 title = "智能记账",
                 subtitle = dayText,
-                actions = {
-                    IconButton(onClick = onOpenImport) {
-                        Icon(Icons.Default.Image, contentDescription = "图片导入")
-                    }
-                    IconButton(onClick = onOpenPermissions) {
-                        Icon(Icons.Default.Security, contentDescription = "权限")
-                    }
-                }
+                prominent = true
             )
         }
     ) { padding ->
