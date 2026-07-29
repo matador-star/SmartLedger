@@ -15,6 +15,17 @@ package com.smartledger.app.collector
  */
 object PaymentPrivacyFilter {
 
+    private val ADVERTISEMENT_KEYWORDS = listOf(
+        "立即领取", "点击领取", "免费领取", "新人专享", "开通会员",
+        "邀请好友", "限时抢", "抽奖", "砍价", "领券", "去逛逛",
+        "下单立减", "红包雨", "广告", "推广"
+    )
+
+    private val ADVERTISEMENT_PATTERNS = listOf(
+        Regex("""满\s*\d+(?:\.\d+)?\s*元?\s*减\s*\d+"""),
+        Regex("""(?:最高|可领|瓜分)\s*[¥￥]?\s*\d+(?:\.\d+)?\s*元""")
+    )
+
     private val HARD_DROP = listOf(
         "验证码", "校验码", "动态码", "口令", "OTP",
         "登录成功", "登录提醒", "异常登录", "新设备登录",
@@ -48,6 +59,7 @@ object PaymentPrivacyFilter {
     fun looksLikePayment(text: String): Boolean {
         val t = text.trim()
         if (t.length < 4) return false
+        if (isLikelyAdvertisement(t)) return false
         if (HARD_DROP.any { t.contains(it, ignoreCase = true) } &&
             PAYMENT_HINTS.none { t.contains(it, ignoreCase = true) }
         ) {
@@ -59,6 +71,16 @@ object PaymentPrivacyFilter {
             return false
         }
         return PAYMENT_HINTS.any { t.contains(it, ignoreCase = true) }
+    }
+
+    /**
+     * 强营销文案不是实际动账；在原始数据落库和模型解析前直接过滤。
+     *
+     * @author liujunjie
+     */
+    fun isLikelyAdvertisement(text: String): Boolean {
+        return ADVERTISEMENT_KEYWORDS.any { text.contains(it, ignoreCase = true) } ||
+            ADVERTISEMENT_PATTERNS.any { it.containsMatchIn(text) }
     }
 
     private fun hasAmountHint(text: String): Boolean {

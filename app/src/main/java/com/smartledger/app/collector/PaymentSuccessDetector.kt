@@ -41,9 +41,16 @@ object PaymentSuccessDetector {
         "Paid successfully"
     )
 
-    /** 金额出现标志，降低误触发 */
-    private val AMOUNT_HINTS = listOf(
-        "元", "¥", "￥", "＄", "$", "金额", "实付", "实收", "收款金额", "付款金额"
+    /** 明确的交易详情字段；广告通常只有营销金额，没有这些交易凭证。 */
+    private val TRANSACTION_DETAILS = listOf(
+        "支付方式", "付款方式", "交易单号", "订单号", "商户", "收款方",
+        "付款给", "交易时间", "返回商家", "查看账单"
+    )
+
+    /** 必须是带币种或交易字段的金额，不能只凭页面上任意数字。 */
+    private val TRANSACTION_AMOUNT = Regex(
+        """(?:[¥￥$＄]\s*\d{1,9}(?:,\d{3})*(?:\.\d{1,2})?|\d{1,9}(?:,\d{3})*(?:\.\d{1,2})?\s*元|(?:实付|实收|支付金额|付款金额|收款金额|交易金额|订单金额)[:：]?\s*[¥￥$＄]?\s*\d{1,9}(?:\.\d{1,2})?)""",
+        RegexOption.IGNORE_CASE
     )
 
     /**
@@ -60,9 +67,12 @@ object PaymentSuccessDetector {
      * 2026/7/22    liujunjie   v1.2.1      新增方法
      */
     fun isPaymentSuccessPage(text: String): Boolean {
-        if (text.isBlank()) return false
-        val hasSuccess = SUCCESS_KEYWORDS.any { text.contains(it, ignoreCase = true) }
+        val normalized = text.replace(Regex("\\s+"), " ").trim()
+        if (normalized.isBlank()) return false
+        if (PaymentPrivacyFilter.isLikelyAdvertisement(normalized)) return false
+        val hasSuccess = SUCCESS_KEYWORDS.any { normalized.contains(it, ignoreCase = true) }
         if (!hasSuccess) return false
-        return AMOUNT_HINTS.any { text.contains(it) }
+        if (!TRANSACTION_AMOUNT.containsMatchIn(normalized)) return false
+        return TRANSACTION_DETAILS.any { normalized.contains(it, ignoreCase = true) }
     }
 }
