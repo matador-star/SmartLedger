@@ -1,6 +1,12 @@
 package com.smartledger.app.ui.navigation
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,6 +22,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,9 +30,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -42,10 +52,10 @@ import com.smartledger.app.ui.importreceipt.ImportReceiptScreen
 import com.smartledger.app.ui.permissions.PermissionsScreen
 import com.smartledger.app.ui.settings.AppearanceSettingsScreen
 import com.smartledger.app.ui.settings.BiometricSettingsScreen
-import com.smartledger.app.ui.settings.CategoryManagerScreen
 import com.smartledger.app.ui.settings.CollectionSettingsScreen
+import com.smartledger.app.ui.settings.LedgerCatalogSettingsScreen
 import com.smartledger.app.ui.settings.LlmSettingsScreen
-import com.smartledger.app.ui.settings.PaymentSourceManagerScreen
+import com.smartledger.app.ui.settings.PhotoGalleryScreen
 import com.smartledger.app.ui.settings.SettingsScreen
 import com.smartledger.app.ui.settings.SmartToolsSettingsScreen
 import com.smartledger.app.ui.stats.StatsScreen
@@ -73,10 +83,10 @@ object Routes {
     const val IMPORT = "import"
     const val LLM_SETTINGS = "llm_settings"
     const val APPEARANCE = "appearance"
+    const val PHOTO_GALLERY = "photo_gallery"
     const val SMART_TOOLS = "smart_tools"
     const val COLLECTION = "collection"
-    const val CATEGORIES = "categories"
-    const val PAYMENT_SOURCES = "payment_sources"
+    const val LEDGER_CATALOG = "ledger_catalog"
     const val BIOMETRIC = "biometric"
     const val DETAIL = "detail/{expenseId}"
 
@@ -130,34 +140,55 @@ fun SmartLedgerNavHost() {
         containerColor = Color.Transparent,
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar(
-                    containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-                    tonalElevation = 0.dp
+                val navigationColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f),
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
                 ) {
-                    NavigationBarItem(
-                        selected = current == Routes.HOME,
-                        onClick = {
-                            navigateMain(Routes.HOME)
-                        },
-                        icon = { Icon(Icons.Default.Home, contentDescription = "首页") },
-                        label = { Text("首页") }
-                    )
-                    NavigationBarItem(
-                        selected = current == Routes.STATS,
-                        onClick = {
-                            navigateMain(Routes.STATS)
-                        },
-                        icon = { Icon(Icons.Default.BarChart, contentDescription = "统计") },
-                        label = { Text("统计") }
-                    )
-                    NavigationBarItem(
-                        selected = current == Routes.SETTINGS,
-                        onClick = {
-                            navigateMain(Routes.SETTINGS)
-                        },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
-                        label = { Text("设置") }
-                    )
+                    NavigationBar(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(66.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f),
+                                shape = RoundedCornerShape(28.dp)
+                            ),
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        tonalElevation = 0.dp,
+                        windowInsets = WindowInsets(0, 0, 0, 0)
+                    ) {
+                        NavigationBarItem(
+                            selected = current == Routes.HOME,
+                            onClick = { navigateMain(Routes.HOME) },
+                            icon = { Icon(Icons.Default.Home, contentDescription = "首页") },
+                            label = { Text("首页") },
+                            colors = navigationColors
+                        )
+                        NavigationBarItem(
+                            selected = current == Routes.STATS,
+                            onClick = { navigateMain(Routes.STATS) },
+                            icon = { Icon(Icons.Default.BarChart, contentDescription = "统计") },
+                            label = { Text("统计") },
+                            colors = navigationColors
+                        )
+                        NavigationBarItem(
+                            selected = current == Routes.SETTINGS,
+                            onClick = { navigateMain(Routes.SETTINGS) },
+                            icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
+                            label = { Text("设置") },
+                            colors = navigationColors
+                        )
+                    }
                 }
             }
         },
@@ -226,13 +257,18 @@ fun SmartLedgerNavHost() {
                     onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
                     onOpenSmartTools = { navController.navigate(Routes.SMART_TOOLS) },
                     onOpenCollection = { navController.navigate(Routes.COLLECTION) },
-                    onOpenCategories = { navController.navigate(Routes.CATEGORIES) },
-                    onOpenPaymentSources = { navController.navigate(Routes.PAYMENT_SOURCES) },
+                    onOpenLedgerCatalog = { navController.navigate(Routes.LEDGER_CATALOG) },
                     onOpenSecurity = { navController.navigate(Routes.BIOMETRIC) }
                 )
             }
             composable(Routes.APPEARANCE) {
-                AppearanceSettingsScreen(onBack = { navController.popBackStack() })
+                AppearanceSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenGallery = { navController.navigate(Routes.PHOTO_GALLERY) }
+                )
+            }
+            composable(Routes.PHOTO_GALLERY) {
+                PhotoGalleryScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.SMART_TOOLS) {
                 SmartToolsSettingsScreen(
@@ -244,11 +280,8 @@ fun SmartLedgerNavHost() {
             composable(Routes.COLLECTION) {
                 CollectionSettingsScreen(onBack = { navController.popBackStack() })
             }
-            composable(Routes.CATEGORIES) {
-                CategoryManagerScreen(onBack = { navController.popBackStack() })
-            }
-            composable(Routes.PAYMENT_SOURCES) {
-                PaymentSourceManagerScreen(onBack = { navController.popBackStack() })
+            composable(Routes.LEDGER_CATALOG) {
+                LedgerCatalogSettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.BIOMETRIC) {
                 BiometricSettingsScreen(onBack = { navController.popBackStack() })

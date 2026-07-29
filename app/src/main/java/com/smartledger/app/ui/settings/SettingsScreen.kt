@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Security
@@ -38,8 +37,7 @@ fun SettingsScreen(
     onOpenAppearance: () -> Unit,
     onOpenSmartTools: () -> Unit,
     onOpenCollection: () -> Unit,
-    onOpenCategories: () -> Unit,
-    onOpenPaymentSources: () -> Unit,
+    onOpenLedgerCatalog: () -> Unit,
     onOpenSecurity: () -> Unit
 ) {
     Scaffold(
@@ -82,18 +80,10 @@ fun SettingsScreen(
             }
             item {
                 SettingEntry(
-                    icon = Icons.Default.Category,
-                    title = "分类管理",
-                    summary = "维护记账分类，下拉选择时自动同步",
-                    onClick = onOpenCategories
-                )
-            }
-            item {
-                SettingEntry(
                     icon = Icons.Default.Settings,
-                    title = "支付方式",
-                    summary = "维护可选支付方式，所有已配置项均可使用",
-                    onClick = onOpenPaymentSources
+                    title = "账目配置",
+                    summary = "统一维护消费分类与支付方式",
+                    onClick = onOpenLedgerCatalog
                 )
             }
             item {

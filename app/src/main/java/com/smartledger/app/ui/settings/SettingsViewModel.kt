@@ -46,6 +46,7 @@ data class SettingsUiState(
     val newPay: String = "",
     val biometricEnabled: Boolean = false,
     val backgroundImageUri: String? = null,
+    val builtInBackgroundId: String? = null,
     val backgroundImageOpacity: Float = 0.42f,
     val message: String = ""
 )
@@ -94,6 +95,7 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         backgroundImageUri = appearance.backgroundImageUri,
+                        builtInBackgroundId = appearance.builtInBackgroundId,
                         backgroundImageOpacity = appearance.backgroundImageOpacity
                     )
                 }
@@ -196,15 +198,22 @@ class SettingsViewModel @Inject constructor(
         uiAppearanceSettings.setBackgroundImage(uri)
     }
 
-    fun importBackgroundImage(uri: Uri) {
+    /** Selects one of the bundled offline backgrounds. @author liujunjie */
+    fun setBuiltInBackground(backgroundId: String) {
+        uiAppearanceSettings.setBuiltInBackground(backgroundId)
+    }
+
+    /** Copies a selected image before the picker route is allowed to close. @author liujunjie */
+    fun importBackgroundImage(uri: Uri, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            runCatching {
+            val succeeded = runCatching {
                 withContext(Dispatchers.IO) { uiAppearanceSettings.importBackgroundImage(uri) }
             }.onSuccess {
                 _uiState.update { it.copy(message = "背景图已更新") }
             }.onFailure {
                 _uiState.update { it.copy(message = "背景图读取失败，请换一张图片") }
-            }
+            }.isSuccess
+            onComplete(succeeded)
         }
     }
 
