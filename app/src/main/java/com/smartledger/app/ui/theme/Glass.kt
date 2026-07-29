@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -139,8 +141,8 @@ fun CompactTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (prominent) 50.dp else 40.dp)
-            .padding(horizontal = 12.dp),
+            .height(if (prominent) 64.dp else 40.dp)
+            .padding(horizontal = if (prominent) 16.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         navigationIcon?.invoke()
@@ -148,10 +150,12 @@ fun CompactTopBar(
             Text(
                 title,
                 style = if (prominent) {
-                    MaterialTheme.typography.titleLarge
+                    MaterialTheme.typography.headlineSmall
                 } else {
                     MaterialTheme.typography.titleMedium
-                }
+                },
+                fontWeight = if (prominent) FontWeight.Bold else FontWeight.Medium,
+                letterSpacing = if (prominent) (-0.3).sp else 0.sp
             )
             subtitle?.let {
                 Text(

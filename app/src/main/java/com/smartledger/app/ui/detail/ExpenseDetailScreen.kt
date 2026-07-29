@@ -1,5 +1,10 @@
 package com.smartledger.app.ui.detail
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -53,11 +61,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smartledger.core.model.TransactionDirection
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 方法描述:账单明细页（金额强调、商品、日期时间选择、分类/支付下拉）
@@ -88,13 +99,29 @@ fun ExpenseDetailScreen(
     var showNewPayment by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(expenseId) { viewModel.load(expenseId) }
     LaunchedEffect(state.deleted) { if (state.deleted) onBack() }
-    LaunchedEffect(state.saved) { if (state.saved) onSaved() }
+    LaunchedEffect(state.saved) {
+        if (state.saved) {
+            vibrateSaveConfirmation(context)
+            val feedbackJob = launch {
+                snackbarHostState.showSnackbar(
+                    message = "账单已保存，正在返回首页",
+                    duration = SnackbarDuration.Indefinite
+                )
+            }
+            delay(750)
+            feedbackJob.cancel()
+            onSaved()
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("账单明细") },
@@ -283,8 +310,12 @@ fun ExpenseDetailScreen(
                 if (state.message.isNotBlank()) {
                     Text(state.message, color = MaterialTheme.colorScheme.primary)
                 }
-                Button(onClick = viewModel::save, modifier = Modifier.fillMaxWidth()) {
-                    Text("保存并返回首页")
+                Button(
+                    onClick = viewModel::save,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.saved
+                ) {
+                    Text(if (state.saved) "保存成功" else "保存并返回首页")
                 }
                 Button(
                     onClick = viewModel::delete,
@@ -364,6 +395,23 @@ fun ExpenseDetailScreen(
             }
         )
     }
+}
+
+/** 保存成功时触发一次明确的系统级短震动。 @author liujunjie */
+private fun vibrateSaveConfirmation(context: Context) {
+    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    } ?: return
+    if (!vibrator.hasVibrator()) return
+    vibrator.vibrate(
+        VibrationEffect.createOneShot(
+            60L,
+            VibrationEffect.DEFAULT_AMPLITUDE
+        )
+    )
 }
 
 @Composable

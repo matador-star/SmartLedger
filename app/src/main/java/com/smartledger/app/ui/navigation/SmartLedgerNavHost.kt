@@ -248,7 +248,11 @@ fun SmartLedgerNavHost() {
                     onOpenImport = { navController.navigate(Routes.IMPORT) }
                 )
             }
-            composable(Routes.STATS) { StatsScreen() }
+            composable(Routes.STATS) {
+                StatsScreen(
+                    onExpenseClick = { id -> navController.navigate(Routes.detail(id)) }
+                )
+            }
             composable(Routes.ADD) {
                 AddExpenseScreen(onDone = { navController.popBackStack() })
             }
@@ -310,12 +314,12 @@ fun SmartLedgerNavHost() {
                     expenseId = expenseId,
                     onBack = { navController.popBackStack() },
                     onSaved = {
-                        navController.navigate(Routes.HOME) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+                        val returnedToSource = navController.popBackStack()
+                        if (!returnedToSource) {
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(navController.graph.findStartDestination().id)
+                                launchSingleTop = true
                             }
-                            launchSingleTop = true
-                            restoreState = true
                         }
                     }
                 )

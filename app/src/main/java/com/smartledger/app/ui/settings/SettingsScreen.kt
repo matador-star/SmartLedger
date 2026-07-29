@@ -42,7 +42,13 @@ fun SettingsScreen(
 ) {
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = { CompactTopBar(title = "设置") }
+        topBar = {
+            CompactTopBar(
+                title = "设置",
+                subtitle = "偏好、采集与安全",
+                prominent = true
+            )
+        }
     ) { padding ->
         LazyColumn(
             modifier = Modifier

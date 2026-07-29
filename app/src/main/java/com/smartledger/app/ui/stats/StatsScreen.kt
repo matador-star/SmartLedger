@@ -2,6 +2,7 @@ package com.smartledger.app.ui.stats
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,14 +80,23 @@ import kotlin.math.max
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(viewModel: StatsViewModel = hiltViewModel()) {
+fun StatsScreen(
+    onExpenseClick: (String) -> Unit = {},
+    viewModel: StatsViewModel = hiltViewModel()
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showDayPicker by remember { mutableStateOf(false) }
     var showRangePicker by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = { CompactTopBar(title = "统计分析", subtitle = "多维了解每一笔收支") }
+        topBar = {
+            CompactTopBar(
+                title = "统计分析",
+                subtitle = "多维了解每一笔收支",
+                prominent = true
+            )
+        }
     ) { contentPadding ->
         LazyColumn(
             modifier = Modifier
@@ -155,7 +165,10 @@ fun StatsScreen(viewModel: StatsViewModel = hiltViewModel()) {
                     item { EmptyCard("这一天还没有账单") }
                 } else {
                     items(state.transactions, key = { it.id }) { transaction ->
-                        DailyTransactionCard(transaction)
+                        DailyTransactionCard(
+                            transaction = transaction,
+                            onClick = { onExpenseClick(transaction.id) }
+                        )
                     }
                 }
             }
@@ -544,12 +557,16 @@ private fun RankedInsight(title: String, items: List<NamedAmount>) {
 }
 
 @Composable
-private fun DailyTransactionCard(transaction: Expense) {
+private fun DailyTransactionCard(transaction: Expense, onClick: () -> Unit) {
     val zoneId = ZoneId.systemDefault()
     val time = remember(transaction.transactionTime) {
         Instant.ofEpochMilli(transaction.transactionTime).atZone(zoneId).format(DateTimeFormatter.ofPattern("HH:mm"))
     }
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -585,6 +602,12 @@ private fun DailyTransactionCard(transaction: Expense) {
                 } else {
                     MaterialTheme.colorScheme.tertiary
                 }
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = "编辑账单",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
