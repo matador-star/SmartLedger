@@ -1,7 +1,7 @@
 # SmartLedger 项目记忆（新对话请 @ 本文件）
 
 ## 基本信息
-- 路径: `/Users/liujunjie/Projects/SmartLedger`
+- 路径: `/Users/liujunjie/projects/SmartLedger`
 - 包名: `com.smartledger.app`
 - 当前版本: **1.5.0**（versionCode 8）
 - 安装包: `dist/SmartLedger-1.5.0-debug.apk`
@@ -16,7 +16,7 @@
 4. **明细**：金额强调区、商户、商品、日期/时间选择器、分类下拉、支付方式下拉与 **payMethodLabel 回显**（可配置）
 5. **统计**：默认日报；月/季/年；**DateRangePicker 自定义区间**；收支汇总；种类/习惯/时间/层次/商户/商品；**大模型深度分析**按钮
 6. **设置**：策略开关（默认大模型）；权限状态回显开关；去掉 OCR 入口语义（改为图片导入）；分类/支付方式可维护
-7. Room **v4**（`payMethodLabel`）；`MIGRATION_1_2/2_3/3_4`；禁止破坏性清库
+7. Room **v5**（`payMethodLabel`、`transactionType`）；包含 `MIGRATION_1_2/2_3/3_4/4_5`；禁止破坏性清库
 8. **双来源入账关联**：通知与无障碍各自 8 秒防抖；同金额、同方向、同 App 的跨来源采集在 20 秒内关联。商户一致自动合并，商户不同保留两笔，商户无法判断时保持“待确认”且不进入首页或统计，并由通知提供“合并为一笔 / 保留为两笔”。
 9. **入账提醒**：仅在最终正式入账时发送一次系统提醒；提醒展示金额、商户，商品缺失时提示补充。
 10. **商户语义**：微信/支付宝等支付渠道不再作为商户兜底；商户优先解析收款方、商家或店铺，商品/服务为空可在明细补充。
@@ -26,17 +26,29 @@
 14. **设置架构**：设置首页只保留外观、智能解析与导入、自动采集、分类、支付方式、生物识别六个入口；每项进入独立配置页，避免功能堆叠。
 15. **可配置目录**：手动记账、图片账单导入和账单明细编辑均使用分类/支付方式下拉；菜单底部可直接新增，新增后立即选中。所有已配置支付方式都可用，不再给用户显示开关。
 16. **采集与安全**：自动采集改为单一连续引导，按需要请求短信权限、无障碍与通知使用权；PIN UI 已移除，应用仅可选用系统指纹/面容验证。
+17. **首页与全局背景**：移除首页重复的图片导入和自动采集入口；强化“智能记账”与日期层级；底部导航改为悬浮半透明玻璃坞；内置 4 张可商用 Pexels 背景，支持内置背景、自定义相册/文件背景与透明度持久化。
+18. **系统相册体验**：基于 MediaStore 提供应用内统一照片网格，显示缩略图、时间与来源；覆盖 Android 13+ 媒体权限及 Android 14 部分照片授权，并支持继续选择更多照片。
+19. **统计重构**：默认本周；支持日/周/月/季/年/自定义区间和任意日期明细；收入/支出总览、趋势、分类、支付方式、时段分布以及规则洞察。时段固定为深夜 23:00–06:00、清晨 06:00–09:00、工作 09:00–18:00、晚间 18:00–23:00；消费习惯、高频商户/商品和大模型分析置于末尾。
+20. **模型配置中心**：按 OpenAI Responses、OpenAI Chat Compatible、Anthropic Messages 协议配置；支持多个自定义命名配置、默认配置、编辑/删除和低 Token 连接测试；API Key 使用 Android Keystore 加密保存，界面不回显明文。
+21. **批量账单导入**：图片/PDF/CSV/XLSX 均采用“选择文件 → 显式解析 → 批次概览 → 逐项修正 → 原子确认入库”；有模型时优先模型，无模型或失败时回落本地规则。PDF 最多解析前 12 页并限制 1600 万渲染像素，避免大文件 OOM。
+22. **交易语义与去重**：新增 PURCHASE/REFUND/TRANSFER/FEE/OTHER；退款和手续费方向规范化；缺失日期保持待补充，不伪造导入时间；批量导入的无业务 ID 同额流水不做模糊合并，普通模糊去重要求收支方向一致。
+23. **生物识别锁**：开启时冷启动验证；应用离开后台满 3 分钟再次验证；旋转屏幕不重复锁定，并抑制重复弹窗。
 
 ## 关键代码
 - `privacy/PayloadCrypto`、`PrivacyRedactor`
 - `collector/PaymentPrivacyFilter`、`ExpenseIngestPipeline`、`TransactionCorrelationCoordinator`、`PendingExpenseDecisionReceiver`
 - `llm/LlmReceiptClient`（parse + summarizeSpend）
+- `llm/LlmProtocol`、`LlmSettings`、`LlmSecretStore`（多协议配置与密钥加密）
 - `ui/detail/`、`ui/stats/`、`ui/settings/`、`ui/importreceipt/`、`ui/home/HomeScreen`（左滑删除确认）
+- `ui/importreceipt/ImportDocumentReader`、`StructuredStatementParser`（多格式导入）
 - `DatabaseMigrations`、`CatalogRepository`
 
 ## 约定
 - 送大模型：脱敏 + Base64 编码传输（模型需可读，无法端到端密文计算）；本地 raw **AES 加密**
 - 发版禁止 `fallbackToDestructiveMigration`
+- 导入必须先展示可修正结果，用户确认后才能原子入库；缺失日期不得静默填写当前时间
+- 大模型密钥不得写入普通 SharedPreferences、日志或错误信息；连接失败信息必须脱敏当前密钥
+- 生物识别重验证间隔固定为后台 3 分钟，配置变更后需先通过一次系统验证
 - 方法注释按 liujunjie 模板
 - **署名规范**：后续新增或实质重构的 Kotlin 源文件，必须包含 `@author liujunjie` 的著作署名；该约定适用于此项目后续所有开发。
 
@@ -57,3 +69,13 @@
 - 1.5.0+（未升版）: 首页左滑删除增加确认弹窗（`HomeScreen.ExpenseRow`）
 - 1.5.0+（未升版）: 采用「流光玻璃」视觉；首页/统计/设置及二级页统一背景与色彩分区；设置支持相册或文件选择背景图及透明度持久化。
 - 1.5.0+（未升版）: 设置改为可扩展的二级配置中心；完成动态分类/支付方式联动、图片导入下拉配置、自动采集连续授权与生物识别迁移。
+- 1.5.0+（未升版）: 首页视觉与底部玻璃导航优化；加入 4 张内置背景和统一 MediaStore 相册选择器。
+- 1.5.0+（未升版）: 统计默认本周并重构日期导航、趋势和多维度分布；消费洞察及大模型分析下沉至末尾。
+- 1.5.0+（未升版）: 大模型配置升级为多协议、多配置、Keystore 密钥与连接测试；账单导入支持图片/PDF/CSV/XLSX 的批量校对与原子入库。
+- 1.5.0+（未升版）: Room 升至 v5，新增交易类型；修复批量导入重复流水误合并、方向去重、缺失日期和 PDF 内存上限。
+
+## 最近验证（2026-07-29）
+- 命令：`./gradlew testDebugUnitTest assembleDebug --rerun-tasks`
+- 结果：`BUILD SUCCESSFUL`，155 个任务完成；4 个测试类共 12 个测试，0 failure / 0 error。
+- APK：`app/build/outputs/apk/debug/app-debug.apk`
+- SHA-256：`3035ebc2ffdc7c928cb3c7977740fb9d32168f227667959b442623fe9469bed8`
