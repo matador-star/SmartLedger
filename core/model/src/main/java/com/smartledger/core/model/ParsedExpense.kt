@@ -1,7 +1,7 @@
 package com.smartledger.core.model
 
 /**
- * 方法描述:解析后的待入库账单（金额单位：分）
+ * 方法描述:解析后的待入库账单（amountFen 为原币最小单位）
  *
  * @throws
  * @Function:
@@ -17,6 +17,12 @@ package com.smartledger.core.model
  */
 data class ParsedExpense(
     val amountFen: Long,
+    /** ISO 4217 原币代码；amountFen 表示该币种最小单位。 */
+    val currency: String = "CNY",
+    /** 折合人民币分；外币汇率暂不可用时为 null，不进入人民币统计。 */
+    val convertedAmountFen: Long? = if (currency == "CNY") amountFen else null,
+    val exchangeRateToCny: Double? = if (currency == "CNY") 1.0 else null,
+    val exchangeRateDate: String? = null,
     val merchant: String,
     val productName: String = "",
     val payMethod: PayMethod,

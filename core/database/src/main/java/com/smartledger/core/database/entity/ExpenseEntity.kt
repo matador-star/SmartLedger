@@ -5,7 +5,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * 方法描述:账单记录表实体（amountFen 单位：分）
+ * 方法描述:账单记录表实体（amountFen 为原币最小单位）
  *
  * @throws
  * @Function:
@@ -32,6 +32,9 @@ data class ExpenseEntity(
     @PrimaryKey val id: String,
     val amountFen: Long,
     val currency: String,
+    val convertedAmountFen: Long? = if (currency == "CNY") amountFen else null,
+    val exchangeRateToCny: Double? = if (currency == "CNY") 1.0 else null,
+    val exchangeRateDate: String? = null,
     val merchant: String,
     val productName: String,
     val categoryId: String,

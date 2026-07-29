@@ -179,6 +179,7 @@ class ExpenseRepository @Inject constructor(
         val expense = Expense(
             id = UUID.randomUUID().toString(),
             amountFen = amountFen,
+            convertedAmountFen = amountFen,
             merchant = merchant.trim(),
             productName = productName.trim(),
             categoryId = categoryId,
@@ -397,6 +398,10 @@ class ExpenseRepository @Inject constructor(
     suspend fun updateExpense(
         id: String,
         amountFen: Long,
+        currency: String = "CNY",
+        convertedAmountFen: Long? = if (currency == "CNY") amountFen else null,
+        exchangeRateToCny: Double? = if (currency == "CNY") 1.0 else null,
+        exchangeRateDate: String? = null,
         merchant: String,
         categoryId: String,
         payMethod: PayMethod,
@@ -411,6 +416,10 @@ class ExpenseRepository @Inject constructor(
         expenseDao.upsert(
             existing.copy(
                 amountFen = amountFen,
+                currency = currency,
+                convertedAmountFen = convertedAmountFen,
+                exchangeRateToCny = exchangeRateToCny,
+                exchangeRateDate = exchangeRateDate,
                 merchant = merchant.trim(),
                 productName = productName.trim(),
                 categoryId = categoryId,

@@ -143,6 +143,7 @@ fun ImportReceiptScreen(
                             "image/*",
                             "application/pdf",
                             "text/csv",
+                            "application/vnd.ms-excel",
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         )
                     )
@@ -364,7 +365,7 @@ private fun DraftEditor(
             OutlinedTextField(
                 value = draft.amountYuan,
                 onValueChange = viewModel::updateAmount,
-                label = { Text("金额（元）") },
+                label = { Text("金额（${draft.currency}）") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true

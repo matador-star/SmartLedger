@@ -10,9 +10,12 @@ import android.os.Build
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.w3c.dom.Element
+import org.apache.poi.hssf.usermodel.HSSFWorkbook
+import org.apache.poi.ss.usermodel.DataFormatter
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
+import java.util.Locale
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,6 +32,7 @@ enum class ImportDocumentKind(val label: String) {
     IMAGE("图片"),
     PDF("PDF"),
     CSV("CSV"),
+    XLS("XLS"),
     XLSX("XLSX"),
     UNKNOWN("未知文件")
 }
@@ -103,10 +107,14 @@ class ImportDocumentReader @Inject constructor(
                 images = emptyList()
             )
             ImportDocumentKind.XLSX -> ImportedDocumentContent(
-                text = extractXlsx(readLimited(document.uri, MAX_XLSX_BYTES)),
+                text = extractSpreadsheet(readLimited(document.uri, MAX_XLSX_BYTES)),
                 images = emptyList()
             )
-            ImportDocumentKind.UNKNOWN -> error("暂不支持该文件类型，请选择图片、PDF、CSV 或 XLSX")
+            ImportDocumentKind.XLS -> ImportedDocumentContent(
+                text = extractSpreadsheet(readLimited(document.uri, MAX_XLS_BYTES)),
+                images = emptyList()
+            )
+            ImportDocumentKind.UNKNOWN -> error("暂不支持该文件类型，请选择图片、PDF、CSV、XLS 或 XLSX")
         }
     }
 
@@ -226,6 +234,37 @@ class ImportDocumentReader @Inject constructor(
         }.take(MAX_EXTRACTED_CHARS)
     }
 
+    /** 微信部分“Excel”下载实际是 UTF-8 表格文本；按文件魔数而非扩展名选择读取器。 @author liujunjie */
+    private fun extractSpreadsheet(bytes: ByteArray): String = when {
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() -> extractXlsx(bytes)
+        bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(OLE_SIGNATURE) -> extractXls(bytes)
+        else -> decodeText(bytes)
+    }
+
+    /** 读取 Excel 97–2003 BIFF8 工作簿，并保留空列位置。 @author liujunjie */
+    private fun extractXls(bytes: ByteArray): String {
+        val formatter = DataFormatter(Locale.CHINA)
+        return HSSFWorkbook(ByteArrayInputStream(bytes)).use { workbook ->
+            buildString {
+                for (sheetIndex in 0 until workbook.numberOfSheets) {
+                    if (sheetIndex > 0) appendLine()
+                    appendLine("# Sheet ${sheetIndex + 1}")
+                    val sheet = workbook.getSheetAt(sheetIndex)
+                    for (row in sheet) {
+                        val lastCell = row.lastCellNum.toInt().coerceAtLeast(0)
+                        val values = (0 until lastCell).map { column ->
+                            formatter.formatCellValue(row.getCell(column))
+                                .replace('\t', ' ').replace('\n', ' ')
+                        }
+                        if (values.any { it.isNotBlank() }) appendLine(values.joinToString("\t"))
+                        if (length >= MAX_EXTRACTED_CHARS) break
+                    }
+                    if (length >= MAX_EXTRACTED_CHARS) break
+                }
+            }.take(MAX_EXTRACTED_CHARS)
+        }
+    }
+
     private fun parseSharedStrings(xml: ByteArray): List<String> {
         val doc = newDocumentBuilder().parse(ByteArrayInputStream(xml))
         val items = doc.getElementsByTagName("si")
@@ -250,6 +289,8 @@ class ImportDocumentReader @Inject constructor(
                 val values = mutableListOf<String>()
                 for (cellIndex in 0 until cells.length) {
                     val cell = cells.item(cellIndex) as? Element ?: continue
+                    val columnIndex = xlsxColumnIndex(cell.getAttribute("r"))
+                    while (values.size < columnIndex) values += ""
                     val type = cell.getAttribute("t")
                     val raw = when (type) {
                         "inlineStr" -> cell.getElementsByTagName("t").item(0)?.textContent.orEmpty()
@@ -262,6 +303,12 @@ class ImportDocumentReader @Inject constructor(
                 if (length >= MAX_EXTRACTED_CHARS) return@buildString
             }
         }.take(MAX_EXTRACTED_CHARS)
+    }
+
+    private fun xlsxColumnIndex(reference: String): Int {
+        val letters = reference.takeWhile(Char::isLetter).uppercase()
+        if (letters.isBlank()) return 0
+        return letters.fold(0) { value, char -> value * 26 + (char - 'A' + 1) } - 1
     }
 
     private fun newDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
@@ -293,6 +340,7 @@ class ImportDocumentReader @Inject constructor(
             mime.startsWith("image/") -> ImportDocumentKind.IMAGE
             mime == "application/pdf" || lower.endsWith(".pdf") -> ImportDocumentKind.PDF
             mime in CSV_MIME_TYPES || lower.endsWith(".csv") -> ImportDocumentKind.CSV
+            mime == XLS_MIME || lower.endsWith(".xls") -> ImportDocumentKind.XLS
             mime == XLSX_MIME || lower.endsWith(".xlsx") -> ImportDocumentKind.XLSX
             else -> ImportDocumentKind.UNKNOWN
         }
@@ -301,6 +349,7 @@ class ImportDocumentReader @Inject constructor(
     private companion object {
         const val MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
         const val MAX_XLSX_BYTES = 20 * 1024 * 1024
+        const val MAX_XLS_BYTES = 20 * 1024 * 1024
         const val MAX_EXTRACTED_CHARS = 100_000
         const val MAX_UNCOMPRESSED_ENTRY_BYTES = 20 * 1024 * 1024
         const val MAX_IMAGE_SIDE = 2_048
@@ -309,6 +358,11 @@ class ImportDocumentReader @Inject constructor(
         const val MAX_PDF_PAGES = 12
         const val MAX_PDF_TOTAL_PIXELS = 16_000_000L
         const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        const val XLS_MIME = "application/vnd.ms-excel"
+        val OLE_SIGNATURE = byteArrayOf(
+            0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
+            0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte()
+        )
         val CSV_MIME_TYPES = setOf("text/csv", "text/comma-separated-values", "application/csv")
     }
 }

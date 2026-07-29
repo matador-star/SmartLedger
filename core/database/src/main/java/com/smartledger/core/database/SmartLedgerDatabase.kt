@@ -39,7 +39,7 @@ import com.smartledger.core.database.entity.StatisticsCacheEntity
         RawTransactionEntity::class,
         StatisticsCacheEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SmartLedgerDatabase : RoomDatabase() {

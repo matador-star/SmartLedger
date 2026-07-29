@@ -67,6 +67,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.okhttp)
+    // Legacy Excel (.xls) import support. @author liujunjie
+    implementation("org.apache.poi:poi:5.5.1")
     ksp(libs.hilt.compiler)
     // Statistics date-range and analyzer tests. @author liujunjie
     testImplementation(kotlin("test"))

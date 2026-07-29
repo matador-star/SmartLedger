@@ -62,7 +62,8 @@ class BankSmsParser @Inject constructor() : SmsParser {
             "入账", "转入", "收款", "到账", "存入"
         ).any { body.contains(it) }
         if (!moneyHit) return null
-        val amountFen = ParserUtils.extractAmountFen(body) ?: return null
+        val money = ParserUtils.extractMoney(body)
+        val amountFen = money?.amountMinor ?: ParserUtils.extractAmountFen(body) ?: return null
         val direction = DirectionDetector.detect(body)
         val merchant = Regex("""在(.+?)(?:消费|支付|交易)""").find(body)?.groupValues?.getOrNull(1)
             ?: Regex("""(?:向|给)(.+?)(?:支付|转账|付款)""").find(body)?.groupValues?.getOrNull(1)
@@ -71,9 +72,12 @@ class BankSmsParser @Inject constructor() : SmsParser {
             ?: if (direction == TransactionDirection.INCOME) "银行入账" else "银行消费"
         val payMethod = if (body.contains("信用卡")) PayMethod.CREDIT_CARD else PayMethod.BANK_CARD
         val cardTail = Regex("""尾号(\d{4})""").find(body)?.groupValues?.get(1)
-        val txnId = cardTail?.let { "bank_${it}_${input.receivedAt / 60_000}_${amountFen}" }
+        val txnId = cardTail?.let {
+            "bank_${it}_${input.receivedAt / 60_000}_${money?.currency ?: "CNY"}_$amountFen"
+        }
         return ParsedExpense(
             amountFen = amountFen,
+            currency = money?.currency ?: "CNY",
             merchant = ParserUtils.cleanMerchant(merchant),
             payMethod = payMethod,
             source = ExpenseSource.SMS,

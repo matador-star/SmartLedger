@@ -4,11 +4,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartledger.app.llm.LlmReceiptClient
+import com.smartledger.app.currency.ExchangeRateProvider
 import com.smartledger.app.llm.LlmSettings
 import com.smartledger.app.ocr.MlKitOcrEngine
 import com.smartledger.app.ocr.RuleBasedReceiptParser
 import com.smartledger.app.parser.ParserUtils
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.common.money.CurrencyUtils
 import com.smartledger.core.database.CatalogRepository
 import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.database.entity.PaymentSourceEntity
@@ -55,6 +57,7 @@ data class ImportTransactionDraft(
     val id: Int,
     val original: ParsedExpense,
     val amountYuan: String,
+    val currency: String,
     val merchant: String,
     val productName: String,
     val direction: TransactionDirection,
@@ -109,7 +112,8 @@ class ImportReceiptViewModel @Inject constructor(
     private val llmClient: LlmReceiptClient,
     private val llmSettings: LlmSettings,
     private val repository: ExpenseRepository,
-    private val catalogRepository: CatalogRepository
+    private val catalogRepository: CatalogRepository,
+    private val exchangeRateProvider: ExchangeRateProvider
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ImportUiState())
     val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
@@ -255,8 +259,11 @@ class ImportReceiptViewModel @Inject constructor(
                     parserLabel = if (modelFailure == null) "本地规则" else "模型失败，已回落本地规则"
                     modelFailure?.let { batchWarnings += "模型未使用：$it" }
                 }
+                val enrichedItems = parsedItems.map { item ->
+                    item.copy(expense = exchangeRateProvider.enrich(item.expense))
+                }
                 val categories = _uiState.value.categories
-                val drafts = parsedItems.mapIndexed { index, item ->
+                val drafts = enrichedItems.mapIndexed { index, item ->
                     item.toDraft(index, categories)
                 }
                 _uiState.update {
@@ -286,7 +293,10 @@ class ImportReceiptViewModel @Inject constructor(
         pageTexts: List<String>,
         source: ExpenseSource
     ): List<ParsedExpense> {
-        val tableItems = if (kind == ImportDocumentKind.CSV || kind == ImportDocumentKind.XLSX) {
+        val tableItems = if (
+            kind == ImportDocumentKind.CSV || kind == ImportDocumentKind.XLS ||
+            kind == ImportDocumentKind.XLSX
+        ) {
             tableParser.parse(extractedText, source)
         } else {
             emptyList()
@@ -407,7 +417,7 @@ class ImportReceiptViewModel @Inject constructor(
     }
 
     private fun validateAndBuild(draft: ImportTransactionDraft): ParsedExpense {
-        val amountFen = MoneyUtils.yuanToFen(draft.amountYuan)
+        val amountFen = CurrencyUtils.majorToMinor(draft.amountYuan, draft.currency)
         require(amountFen > 0) { "第 ${draft.id + 1} 笔金额无效" }
         require(draft.merchant.trim().isNotBlank()) { "第 ${draft.id + 1} 笔缺少交易对方" }
         val time = parseEditorTime(draft.transactionTimeText)
@@ -415,6 +425,7 @@ class ImportReceiptViewModel @Inject constructor(
         require(draft.categoryId.isNotBlank()) { "第 ${draft.id + 1} 笔请选择分类" }
         return draft.original.copy(
             amountFen = amountFen,
+            convertedAmountFen = if (draft.currency == "CNY") amountFen else draft.original.convertedAmountFen,
             merchant = draft.merchant.trim(),
             productName = draft.productName.trim(),
             direction = draft.direction,
@@ -449,7 +460,8 @@ class ImportReceiptViewModel @Inject constructor(
         return ImportTransactionDraft(
             id = index,
             original = expense,
-            amountYuan = MoneyUtils.fenToYuanText(expense.amountFen),
+            amountYuan = CurrencyUtils.minorToMajorText(expense.amountFen, expense.currency),
+            currency = expense.currency,
             merchant = expense.merchant,
             productName = expense.productName,
             direction = expense.direction,

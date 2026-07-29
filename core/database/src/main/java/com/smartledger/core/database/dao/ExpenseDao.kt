@@ -93,7 +93,7 @@ interface ExpenseDao {
      */
     @Query(
         """
-        SELECT COALESCE(SUM(amountFen), 0) FROM expenses
+        SELECT COALESCE(SUM(COALESCE(convertedAmountFen, CASE WHEN currency = 'CNY' THEN amountFen ELSE 0 END)), 0) FROM expenses
         WHERE transactionTime >= :startInclusive AND transactionTime < :endExclusive
         """
     )
@@ -116,7 +116,7 @@ interface ExpenseDao {
         """
         SELECT e.categoryId AS categoryId,
                c.name AS categoryName,
-               SUM(e.amountFen) AS totalFen,
+               SUM(COALESCE(e.convertedAmountFen, CASE WHEN e.currency = 'CNY' THEN e.amountFen ELSE 0 END)) AS totalFen,
                COUNT(*) AS count
         FROM expenses e
         LEFT JOIN categories c ON c.id = e.categoryId
@@ -150,7 +150,7 @@ interface ExpenseDao {
 
     @Query(
         """
-        SELECT COALESCE(SUM(amountFen), 0) FROM expenses
+        SELECT COALESCE(SUM(COALESCE(convertedAmountFen, CASE WHEN currency = 'CNY' THEN amountFen ELSE 0 END)), 0) FROM expenses
         WHERE transactionTime >= :startInclusive AND transactionTime < :endExclusive
           AND direction = :direction
         """
@@ -174,7 +174,7 @@ interface ExpenseDao {
         """
         SELECT e.categoryId AS categoryId,
                c.name AS categoryName,
-               SUM(e.amountFen) AS totalFen,
+               SUM(COALESCE(e.convertedAmountFen, CASE WHEN e.currency = 'CNY' THEN e.amountFen ELSE 0 END)) AS totalFen,
                COUNT(*) AS count
         FROM expenses e
         LEFT JOIN categories c ON c.id = e.categoryId

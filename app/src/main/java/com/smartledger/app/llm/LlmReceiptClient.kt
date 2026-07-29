@@ -403,6 +403,7 @@ class LlmReceiptClient @Inject constructor() {
             5. 日期缺失必须为 null，不得用今天代替；只有年月时标 MONTH_ONLY，并加入 uncertain_fields。
             6. 无法确定的字段保守填写并记录 uncertain_fields；不要捏造商户、交易号、支付方式。
             7. 验证明细之和与声明总额，差异写入 warnings。完全没有交易时 transactions=[]。
+            8. 必须识别原币币种；美元、日元、欧元等不得写成 CNY，JPY/KRW 等零小数币种的 amount_minor 就是原币整数。
 
             已在设备上脱敏的提取文本：
             $text
@@ -434,6 +435,7 @@ class LlmReceiptClient @Inject constructor() {
 
     private fun parseEntry(item: JSONObject, source: ExpenseSource): ParsedReceiptEntry? {
         val amountFen = item.flexibleLong("amount_minor")?.takeIf { it > 0 } ?: return null
+        val currency = item.optString("currency", "CNY").uppercase().ifBlank { "CNY" }
         val type = runCatching {
             TransactionType.valueOf(item.optString("transaction_type", "OTHER").uppercase())
         }.getOrDefault(TransactionType.OTHER)
@@ -472,6 +474,7 @@ class LlmReceiptClient @Inject constructor() {
         }
         val expense = ParsedExpense(
             amountFen = amountFen,
+            currency = currency,
             merchant = ParserUtils.cleanMerchant(item.optString("merchant").ifBlank { "未知对方" }),
             productName = item.optString("item").trim(),
             payMethod = payMethod,

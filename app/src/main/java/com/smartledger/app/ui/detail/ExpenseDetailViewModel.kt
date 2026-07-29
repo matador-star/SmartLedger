@@ -3,6 +3,8 @@ package com.smartledger.app.ui.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.common.money.CurrencyUtils
+import com.smartledger.app.currency.ExchangeRateProvider
 import com.smartledger.core.database.CatalogRepository
 import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.database.entity.PaymentSourceEntity
@@ -27,6 +29,11 @@ data class ExpenseDetailUiState(
     val categories: List<Category> = emptyList(),
     val paymentSources: List<PaymentSourceEntity> = emptyList(),
     val amountYuan: String = "",
+    val currency: String = "CNY",
+    val convertedAmountYuan: String = "",
+    val exchangeRateToCny: Double? = 1.0,
+    val exchangeRateDate: String? = null,
+    val exchangeRateLoading: Boolean = false,
     val merchant: String = "",
     val productName: String = "",
     val dateText: String = "",
@@ -61,7 +68,8 @@ data class ExpenseDetailUiState(
 @HiltViewModel
 class ExpenseDetailViewModel @Inject constructor(
     private val repository: ExpenseRepository,
-    private val catalogRepository: CatalogRepository
+    private val catalogRepository: CatalogRepository,
+    private val exchangeRateProvider: ExchangeRateProvider
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ExpenseDetailUiState())
@@ -103,7 +111,13 @@ class ExpenseDetailViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     expense = expense,
-                    amountYuan = expense?.let { e -> MoneyUtils.fenToYuanText(e.amountFen) }.orEmpty(),
+                    amountYuan = expense?.let { e ->
+                        CurrencyUtils.minorToMajorText(e.amountFen, e.currency)
+                    }.orEmpty(),
+                    currency = expense?.currency ?: "CNY",
+                    convertedAmountYuan = expense?.convertedAmountFen?.let(MoneyUtils::fenToYuanText).orEmpty(),
+                    exchangeRateToCny = expense?.exchangeRateToCny,
+                    exchangeRateDate = expense?.exchangeRateDate,
                     merchant = expense?.merchant.orEmpty(),
                     productName = expense?.productName.orEmpty(),
                     dateText = dateFmt.format(Date(t)),
@@ -119,11 +133,69 @@ class ExpenseDetailViewModel @Inject constructor(
                     note = expense?.note.orEmpty()
                 )
             }
+            if (expense != null && expense.currency != "CNY" && expense.convertedAmountFen == null) {
+                refreshExchangeRate()
+            }
         }
     }
 
     fun onAmountChange(value: String) {
-        _uiState.update { it.copy(amountYuan = value.filter { ch -> ch.isDigit() || ch == '.' }) }
+        val cleaned = value.filter { ch -> ch.isDigit() || ch == '.' }
+        _uiState.update {
+            it.copy(
+                amountYuan = cleaned,
+                convertedAmountYuan = if (it.currency == "CNY") cleaned else it.convertedAmountYuan
+            )
+        }
+    }
+
+    fun onCurrencyChange(currency: String) {
+        _uiState.update { it.copy(currency = currency, convertedAmountYuan = "", message = "") }
+        refreshExchangeRate()
+    }
+
+    fun refreshExchangeRate() {
+        val current = _uiState.value
+        val amountMinor = runCatching {
+            CurrencyUtils.majorToMinor(current.amountYuan, current.currency)
+        }.getOrNull() ?: return
+        if (current.currency == "CNY") {
+            _uiState.update {
+                it.copy(
+                    convertedAmountYuan = CurrencyUtils.minorToMajorText(amountMinor, "CNY"),
+                    exchangeRateToCny = 1.0,
+                    exchangeRateDate = null
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(exchangeRateLoading = true, message = "正在获取交易日汇率…") }
+            val conversion = exchangeRateProvider.convertToCny(
+                amountMinor,
+                current.currency,
+                current.transactionTime
+            )
+            _uiState.update {
+                if (conversion == null) {
+                    it.copy(
+                        exchangeRateLoading = false,
+                        convertedAmountYuan = "",
+                        exchangeRateToCny = null,
+                        exchangeRateDate = null,
+                        message = "暂时无法取得汇率，原币金额会保存但不计入人民币统计"
+                    )
+                } else {
+                    it.copy(
+                        exchangeRateLoading = false,
+                        convertedAmountYuan = MoneyUtils.fenToYuanText(conversion.amountCnyFen),
+                        exchangeRateToCny = conversion.rate,
+                        exchangeRateDate = conversion.rateDate,
+                        message = "参考汇率日期 ${conversion.rateDate}"
+                    )
+                }
+            }
+        }
     }
 
     fun onMerchantChange(value: String) = _uiState.update { it.copy(merchant = value) }
@@ -235,12 +307,17 @@ class ExpenseDetailViewModel @Inject constructor(
         val id = current.expense?.id ?: return
         viewModelScope.launch {
             try {
-                val fen = MoneyUtils.yuanToFen(current.amountYuan)
+                val fen = CurrencyUtils.majorToMinor(current.amountYuan, current.currency)
                 require(fen > 0) { "金额必须大于 0" }
                 require(current.merchant.isNotBlank()) { "商户不能为空" }
                 repository.updateExpense(
                     id = id,
                     amountFen = fen,
+                    currency = current.currency,
+                    convertedAmountFen = current.convertedAmountYuan.takeIf { it.isNotBlank() }
+                        ?.let(MoneyUtils::yuanToFen),
+                    exchangeRateToCny = current.exchangeRateToCny,
+                    exchangeRateDate = current.exchangeRateDate,
                     merchant = current.merchant,
                     categoryId = current.categoryId,
                     payMethod = current.payMethod,

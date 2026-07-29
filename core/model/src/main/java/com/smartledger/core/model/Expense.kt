@@ -1,7 +1,7 @@
 package com.smartledger.core.model
 
 /**
- * 方法描述:统一账单领域模型（金额单位：分，含出入账与商品）
+ * 方法描述:统一账单领域模型（amountFen 为原币最小单位，含人民币换算值）
  *
  * @throws
  * @Function:
@@ -19,6 +19,9 @@ data class Expense(
     val id: String,
     val amountFen: Long,
     val currency: String = "CNY",
+    val convertedAmountFen: Long? = if (currency == "CNY") amountFen else null,
+    val exchangeRateToCny: Double? = if (currency == "CNY") 1.0 else null,
+    val exchangeRateDate: String? = null,
     val merchant: String,
     val productName: String = "",
     val categoryId: String,
@@ -35,4 +38,8 @@ data class Expense(
     val rawData: String = "",
     val externalTxnId: String? = null,
     val note: String = ""
-)
+) {
+    /** 人民币统计口径；没有可靠汇率的外币不混入人民币合计。 @author liujunjie */
+    val statisticsAmountFen: Long
+        get() = convertedAmountFen ?: if (currency == "CNY") amountFen else 0L
+}

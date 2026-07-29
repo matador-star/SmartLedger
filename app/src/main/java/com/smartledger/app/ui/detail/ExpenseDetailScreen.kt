@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smartledger.core.model.TransactionDirection
+import com.smartledger.core.common.money.CurrencyUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,6 +100,7 @@ fun ExpenseDetailScreen(
     var showNewPayment by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
+    var currencyExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -109,7 +111,7 @@ fun ExpenseDetailScreen(
             vibrateSaveConfirmation(context)
             val feedbackJob = launch {
                 snackbarHostState.showSnackbar(
-                    message = "账单已保存，正在返回首页",
+                    message = "账单已保存，正在返回上级页面",
                     duration = SnackbarDuration.Indefinite
                 )
             }
@@ -171,11 +173,55 @@ fun ExpenseDetailScreen(
                         value = state.amountYuan,
                         onValueChange = viewModel::onAmountChange,
                         modifier = Modifier.fillMaxWidth(),
-                        prefix = { Text("¥ ") },
+                        prefix = { Text("${CurrencyUtils.spec(state.currency).symbol} ") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         textStyle = MaterialTheme.typography.headlineMedium
                     )
+                    Spacer(Modifier.height(8.dp))
+                    ExposedDropdownMenuBox(
+                        expanded = currencyExpanded,
+                        onExpandedChange = { currencyExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = "${state.currency} · ${CurrencyUtils.spec(state.currency).label}",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("原币币种") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(currencyExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = currencyExpanded,
+                            onDismissRequest = { currencyExpanded = false }
+                        ) {
+                            CurrencyUtils.commonCurrencies.forEach { currency ->
+                                DropdownMenuItem(
+                                    text = { Text("${currency.code} · ${currency.label}") },
+                                    onClick = {
+                                        viewModel.onCurrencyChange(currency.code)
+                                        currencyExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (state.currency != "CNY") {
+                        Text(
+                            text = when {
+                                state.exchangeRateLoading -> "正在换算人民币…"
+                                state.convertedAmountYuan.isNotBlank() ->
+                                    "参考折合 ¥${state.convertedAmountYuan}" +
+                                        state.exchangeRateDate?.let { " · $it 汇率" }.orEmpty()
+                                else -> "暂无参考汇率，不计入人民币统计"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = viewModel::refreshExchangeRate) {
+                            Text("重新换算")
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TransactionDirection.entries.forEach { d ->
@@ -315,7 +361,7 @@ fun ExpenseDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !state.saved
                 ) {
-                    Text(if (state.saved) "保存成功" else "保存并返回首页")
+                    Text(if (state.saved) "保存成功" else "保存并返回上级页面")
                 }
                 Button(
                     onClick = viewModel::delete,

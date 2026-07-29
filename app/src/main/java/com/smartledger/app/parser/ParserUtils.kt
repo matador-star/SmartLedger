@@ -1,6 +1,7 @@
 package com.smartledger.app.parser
 
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.common.money.CurrencyUtils
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.regex.Pattern
@@ -19,6 +20,22 @@ import java.util.regex.Pattern
  * 2026/7/20    liujunjie   v1.0.0      新增工具
  */
 object ParserUtils {
+
+    data class ParsedMoney(val amountMinor: Long, val currency: String)
+
+    private val CURRENCY_ALIASES = linkedMapOf(
+        "JPY" to listOf("JPY", "日元", "日币", "円"),
+        "USD" to listOf("USD", "美元", "美金", "US$"),
+        "EUR" to listOf("EUR", "欧元", "€"),
+        "GBP" to listOf("GBP", "英镑", "£"),
+        "HKD" to listOf("HKD", "港币", "港元", "HK$"),
+        "AUD" to listOf("AUD", "澳元", "澳币", "A$"),
+        "CAD" to listOf("CAD", "加元", "加币", "C$"),
+        "KRW" to listOf("KRW", "韩元", "韩币", "₩"),
+        "SGD" to listOf("SGD", "新加坡元", "新币", "S$"),
+        "THB" to listOf("THB", "泰铢", "฿"),
+        "CNY" to listOf("CNY", "RMB", "人民币")
+    )
 
     private val AMOUNT_PATTERNS = listOf(
         Pattern.compile("""[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)"""),
@@ -54,11 +71,31 @@ object ParserUtils {
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
     fun extractAmountFen(text: String): Long? {
+        extractMoney(text)?.let { return it.amountMinor }
         for (pattern in AMOUNT_PATTERNS) {
             val matcher = pattern.matcher(text)
             if (matcher.find()) {
                 val raw = (matcher.group(1) ?: return null).replace(",", "")
                 return runCatching { MoneyUtils.yuanToFen(raw) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    /** 优先识别带 ISO 代码或币种中文名的金额，避免把 2860 日元当成人民币。 @author liujunjie */
+    fun extractMoney(text: String): ParsedMoney? {
+        for ((currency, aliases) in CURRENCY_ALIASES) {
+            for (alias in aliases) {
+                val escaped = Regex.escape(alias)
+                val patterns = listOf(
+                    Regex("""(?i)$escaped\s*[:：]?\s*([0-9][0-9,]*(?:\.\d{1,4})?)"""),
+                    Regex("""(?i)([0-9][0-9,]*(?:\.\d{1,4})?)\s*$escaped""")
+                )
+                for (pattern in patterns) {
+                    val raw = pattern.find(text)?.groupValues?.getOrNull(1)?.replace(",", "") ?: continue
+                    val minor = runCatching { CurrencyUtils.majorToMinor(raw, currency) }.getOrNull() ?: continue
+                    if (minor > 0) return ParsedMoney(minor, currency)
+                }
             }
         }
         return null

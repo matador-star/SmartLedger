@@ -200,7 +200,9 @@ class StatsViewModel @Inject constructor(
                 incomeFen = income,
                 transactions = transactions,
                 analysis = SpendAnalyzer.analyze(
-                    expenses = transactions,
+                    expenses = transactions.map { expense ->
+                        expense.copy(amountFen = expense.statisticsAmountFen, currency = "CNY")
+                    },
                     startInclusive = window.startInclusive,
                     endExclusive = window.endExclusive
                 )

@@ -44,12 +44,14 @@ class LooseCaptureParser @Inject constructor() {
     fun parseNotification(input: NotificationParseInput): ParsedExpense? {
         val combined = listOf(input.title, input.text, input.bigText).joinToString("\n")
         if (combined.isBlank()) return null
-        val amountFen = ParserUtils.extractAmountFen(combined) ?: return null
+        val money = ParserUtils.extractMoney(combined)
+        val amountFen = money?.amountMinor ?: ParserUtils.extractAmountFen(combined) ?: return null
         if (amountFen <= 0) return null
         val payMethod = guessPayMethod(input.packageName, combined)
         val merchant = guessMerchant(combined, input.title)
         return ParsedExpense(
             amountFen = amountFen,
+            currency = money?.currency ?: "CNY",
             merchant = merchant,
             payMethod = payMethod,
             source = ExpenseSource.NOTIFICATION,
@@ -78,7 +80,8 @@ class LooseCaptureParser @Inject constructor() {
     fun parseSms(input: SmsParseInput): ParsedExpense? {
         val body = input.body
         if (body.isBlank()) return null
-        val amountFen = ParserUtils.extractAmountFen(body) ?: return null
+        val money = ParserUtils.extractMoney(body)
+        val amountFen = money?.amountMinor ?: ParserUtils.extractAmountFen(body) ?: return null
         if (amountFen <= 0) return null
         // 验证码类尽量跳过：短短信且含验证码关键字、无扣款语义
         val isOtp = (body.contains("验证码") || body.contains("校验码")) &&
@@ -97,6 +100,7 @@ class LooseCaptureParser @Inject constructor() {
             ?: input.sender.ifBlank { "短信消费" }
         return ParsedExpense(
             amountFen = amountFen,
+            currency = money?.currency ?: "CNY",
             merchant = ParserUtils.cleanMerchant(merchant),
             payMethod = payMethod,
             source = ExpenseSource.SMS,

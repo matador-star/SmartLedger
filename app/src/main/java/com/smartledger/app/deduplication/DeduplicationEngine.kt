@@ -59,6 +59,7 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         val candidates = findCandidates(parsed.amountFen, start, end)
         val match = candidates.firstOrNull {
             it.direction == parsed.direction.name &&
+                it.currency == parsed.currency &&
                 ParserUtils.isSimilarMerchant(it.merchant, parsed.merchant)
         }
         if (match != null) {
@@ -94,6 +95,10 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         val keepIncoming = incoming.confidence >= existing.confidence
         return existing.copy(
             merchant = if (keepIncoming) incoming.merchant else existing.merchant,
+            currency = if (keepIncoming) incoming.currency else existing.currency,
+            convertedAmountFen = if (keepIncoming) incoming.convertedAmountFen else existing.convertedAmountFen,
+            exchangeRateToCny = if (keepIncoming) incoming.exchangeRateToCny else existing.exchangeRateToCny,
+            exchangeRateDate = if (keepIncoming) incoming.exchangeRateDate else existing.exchangeRateDate,
             categoryId = if (existing.categoryId == "other" && categoryId != "other") {
                 categoryId
             } else {
@@ -148,7 +153,10 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         return ExpenseEntity(
             id = UUID.randomUUID().toString(),
             amountFen = parsed.amountFen,
-            currency = "CNY",
+            currency = parsed.currency,
+            convertedAmountFen = parsed.convertedAmountFen,
+            exchangeRateToCny = parsed.exchangeRateToCny,
+            exchangeRateDate = parsed.exchangeRateDate,
             merchant = parsed.merchant.trim(),
             productName = parsed.productName.trim(),
             categoryId = categoryId,

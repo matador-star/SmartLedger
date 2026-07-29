@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smartledger.app.ui.theme.CompactTopBar
 import com.smartledger.app.ui.theme.GlassCard
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.common.money.CurrencyUtils
 import com.smartledger.core.model.CategorySpend
 import com.smartledger.core.model.Expense
 import com.smartledger.core.model.TransactionDirection
@@ -224,9 +225,9 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
     )
     val timeText = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(expense.transactionTime))
     val amountText = if (expense.direction == TransactionDirection.INCOME) {
-        "+${MoneyUtils.formatYuan(expense.amountFen)}"
+        "+${if (expense.currency == "CNY") MoneyUtils.formatYuan(expense.amountFen) else CurrencyUtils.format(expense.amountFen, expense.currency)}"
     } else {
-        "-${MoneyUtils.formatYuan(expense.amountFen)}"
+        "-${if (expense.currency == "CNY") MoneyUtils.formatYuan(expense.amountFen) else CurrencyUtils.format(expense.amountFen, expense.currency)}"
     }
     if (showDeleteConfirm) {
         AlertDialog(

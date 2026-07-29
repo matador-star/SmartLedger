@@ -16,7 +16,7 @@ Kotlin / Jetpack Compose / MVVM / Room / Hilt / Coroutines / WorkManager / Mater
 - **无障碍服务**：覆盖 30+ 支付/银行类 App，按成功关键词识别支付完成页
 - **短信解析**：银行/微信/支付宝等短信规则解析
 - **隐私过滤**：`PaymentPrivacyFilter` 过滤明显非支付的短信、通知、无障碍文本
-- **图片导入**：压缩识图 + 结构化解析（原 OCR 入口语义已改为图片导入）
+- **图片/文件导入**：图片、PDF、CSV、旧版 XLS 和 XLSX；微信账单可跳过导出说明行定位真实表头
 
 ### 智能解析
 
@@ -66,10 +66,16 @@ Kotlin / Jetpack Compose / MVVM / Room / Hilt / Coroutines / WorkManager / Mater
 - 分类、支付方式可增删或启停，下拉项即时刷新
 - 大模型 API 配置
 
+### 外币
+
+- 识别人民币、美元、日元、欧元、英镑、港币、澳元、加元、韩元、新加坡元和泰铢
+- 原币金额与人民币统计金额分开保存，JPY/KRW 按零小数币种处理
+- 使用交易日参考汇率换算人民币；无可靠汇率时保留原币但不混入人民币统计
+
 ### 数据库
 
-- Room **v4**（含 `payMethodLabel`）
-- 提供 `MIGRATION_1_2` / `2_3` / `3_4`
+- Room **v6**（含外币人民币换算字段）
+- 提供完整 `MIGRATION_1_2` 至 `MIGRATION_5_6`
 - 禁止破坏性清库（发版不得使用 `fallbackToDestructiveMigration`）
 
 ## 模块结构

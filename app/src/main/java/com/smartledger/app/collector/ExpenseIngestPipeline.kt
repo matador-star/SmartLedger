@@ -1,6 +1,7 @@
 package com.smartledger.app.collector
 
 import com.smartledger.app.llm.LlmReceiptClient
+import com.smartledger.app.currency.ExchangeRateProvider
 import com.smartledger.app.llm.LlmSettings
 import com.smartledger.app.parser.NotificationParseInput
 import com.smartledger.app.parser.ParserRegistry
@@ -36,7 +37,8 @@ class ExpenseIngestPipeline @Inject constructor(
     private val llmSettings: LlmSettings,
     private val llmReceiptClient: LlmReceiptClient,
     private val payloadCrypto: PayloadCrypto,
-    private val transactionCorrelationCoordinator: TransactionCorrelationCoordinator
+    private val transactionCorrelationCoordinator: TransactionCorrelationCoordinator,
+    private val exchangeRateProvider: ExchangeRateProvider
 ) {
 
     /**
@@ -80,11 +82,16 @@ class ExpenseIngestPipeline @Inject constructor(
                 }?.let { listOf(it) }
             }
         )
-        parsedList?.forEach {
+        parsedList?.forEach { candidate ->
+            val it = exchangeRateProvider.enrich(candidate)
             transactionCorrelationCoordinator.submit(
                 parsed = it,
                 rawId = rawId,
-                packageName = input.packageName,
+                packageName = if (CollectorPackages.isSmsApp(input.packageName)) {
+                    CollectorPackages.correlationGroup(input.title)
+                } else {
+                    CollectorPackages.correlationGroup(input.packageName)
+                },
                 sourceKey = input.notificationKey.ifBlank { "notification:${combined.hashCode()}" }
             )
         }
@@ -118,7 +125,15 @@ class ExpenseIngestPipeline @Inject constructor(
             source = ExpenseSource.SMS,
             ruleFallback = { parserRegistry.parseSms(input)?.let { listOf(it) } }
         )
-        parsedList?.forEach { expenseRepository.ingestParsedExpense(it, existingRawId = rawId) }
+        parsedList?.forEach { candidate ->
+            val parsed = exchangeRateProvider.enrich(candidate)
+            transactionCorrelationCoordinator.submit(
+                parsed = parsed,
+                rawId = rawId,
+                packageName = CollectorPackages.correlationGroup(input.sender),
+                sourceKey = "sms:${input.sender}:${input.body.hashCode()}"
+            )
+        }
     }
 
     /**
@@ -151,11 +166,12 @@ class ExpenseIngestPipeline @Inject constructor(
                 parserRegistry.parseAccessibility(packageName, text)?.let { listOf(it) }
             }
         )
-        parsedList?.forEach {
+        parsedList?.forEach { candidate ->
+            val it = exchangeRateProvider.enrich(candidate)
             transactionCorrelationCoordinator.submit(
                 parsed = it,
                 rawId = rawId,
-                packageName = packageName,
+                packageName = CollectorPackages.correlationGroup(packageName),
                 sourceKey = "accessibility:${text.replace(Regex("\\s+"), " ").hashCode()}"
             )
         }

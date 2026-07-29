@@ -157,4 +157,21 @@ object CollectorPackages {
             packageName.contains("mms", ignoreCase = true) ||
             packageName.contains("messaging", ignoreCase = true)
     }
+
+    /** 将银行 App 包名与短信发送方归一到同一机构，供跨来源去重。 @author liujunjie */
+    fun correlationGroup(source: String): String {
+        val value = source.lowercase()
+        return when {
+            value.contains("95555") || value.contains("招商") || value.contains("cmb.pb") ||
+                value.contains("cmbchina") -> "bank:cmb"
+            value.contains("95588") || value.contains("工商") || value.contains("com.icbc") -> "bank:icbc"
+            value.contains("95533") || value.contains("建设") || value.contains("ccb") -> "bank:ccb"
+            value.contains("95599") || value.contains("农业") || value.contains("bankabc") -> "bank:abc"
+            value.contains("95566") || value.contains("中国银行") || value.contains("chinamworld") -> "bank:boc"
+            value.contains("95559") || value.contains("交通银行") || value.contains("bankcomm") -> "bank:bocom"
+            value.contains("95528") || value.contains("浦发") || value.contains("spdb") -> "bank:spdb"
+            value.contains("95511") || value.contains("平安") || value.contains("pingan") -> "bank:pingan"
+            else -> source
+        }
+    }
 }

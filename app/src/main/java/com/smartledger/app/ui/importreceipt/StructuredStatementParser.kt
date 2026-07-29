@@ -1,7 +1,6 @@
 package com.smartledger.app.ui.importreceipt
 
 import com.smartledger.app.parser.ParserUtils
-import com.smartledger.core.common.money.MoneyUtils
 import com.smartledger.core.model.ExpenseSource
 import com.smartledger.core.model.ParsedExpense
 import com.smartledger.core.model.PayMethod
@@ -27,16 +26,23 @@ class StructuredStatementParser @Inject constructor() {
             .filter { it.isNotBlank() && !it.startsWith("# Sheet") }
             .toList()
         if (lines.size < 2) return emptyList()
-        val delimiter = if (lines.first().count { it == '\t' } >= lines.first().count { it == ',' }) '\t' else ','
-        val header = splitRow(lines.first(), delimiter).map { normalize(it) }
-        val columns = Columns.from(header) ?: return emptyList()
-        return lines.drop(1).mapNotNull { line ->
+        val headerMatch = lines.take(MAX_HEADER_SCAN_LINES).mapIndexedNotNull { index, line ->
+            val delimiter = if (line.count { it == '\t' } >= line.count { it == ',' }) '\t' else ','
+            val header = splitRow(line, delimiter).map { normalize(it) }
+            Columns.from(header)?.let { Triple(index, delimiter, it) }
+        }.firstOrNull() ?: return emptyList()
+        val (headerIndex, delimiter, columns) = headerMatch
+        return lines.drop(headerIndex + 1).mapNotNull { line ->
             parseRow(splitRow(line, delimiter), columns, source)
         }
     }
 
     private fun parseRow(row: List<String>, columns: Columns, source: ExpenseSource): ParsedExpense? {
-        val amountRaw = row.value(columns.amount).replace("¥", "").replace("￥", "").replace(",", "").trim()
+        val originalAmount = row.value(columns.amount)
+        val currencyText = row.value(columns.currency)
+        val detectedMoney = ParserUtils.extractMoney("$currencyText $originalAmount")
+        val currency = detectedMoney?.currency ?: "CNY"
+        val amountRaw = originalAmount.replace(Regex("[^0-9.,-]"), "").replace(",", "").trim()
         val amountValue = amountRaw.toBigDecimalOrNull() ?: return null
         if (amountValue.compareTo(java.math.BigDecimal.ZERO) == 0) return null
         val directionText = row.value(columns.direction)
@@ -64,11 +70,17 @@ class StructuredStatementParser @Inject constructor() {
             paymentText.containsAny("现金", "cash") -> PayMethod.CASH
             else -> PayMethod.OTHER
         }
-        val amountFen = runCatching { MoneyUtils.yuanToFen(amountValue.abs().toPlainString()) }.getOrNull()
+        val amountFen = runCatching {
+            com.smartledger.core.common.money.CurrencyUtils.majorToMinor(
+                amountValue.abs().toPlainString(),
+                currency
+            )
+        }.getOrNull()
             ?.takeIf { it > 0 } ?: return null
         val timeRaw = row.value(columns.time)
         return ParsedExpense(
             amountFen = amountFen,
+            currency = currency,
             merchant = ParserUtils.cleanMerchant(row.value(columns.merchant).ifBlank { "未知对方" }),
             productName = row.value(columns.product),
             payMethod = payMethod,
@@ -145,6 +157,7 @@ class StructuredStatementParser @Inject constructor() {
 
     private data class Columns(
         val amount: Int,
+        val currency: Int,
         val time: Int,
         val merchant: Int,
         val product: Int,
@@ -162,8 +175,9 @@ class StructuredStatementParser @Inject constructor() {
                 }
                 val amount = find("金额", "交易金额", "amount")
                 if (amount < 0) return null
-                return Columns(
+                val result = Columns(
                     amount = amount,
+                    currency = find("币种", "货币", "currency"),
                     time = find("交易时间", "记账时间", "日期", "时间", "date", "time"),
                     merchant = find("交易对方", "商户", "对方", "merchant", "payee"),
                     product = find("商品", "摘要", "用途", "product", "item", "description"),
@@ -174,11 +188,15 @@ class StructuredStatementParser @Inject constructor() {
                     externalId = find("交易号", "订单号", "流水号", "transactionid", "orderid"),
                     note = find("备注", "note", "memo")
                 )
+                val semanticColumns = listOf(result.time, result.merchant, result.direction, result.type)
+                    .count { it >= 0 }
+                return result.takeIf { semanticColumns >= 1 }
             }
         }
     }
 
     private companion object {
+        const val MAX_HEADER_SCAN_LINES = 80
         val FULL_DATE_TIME_PATTERN = Regex(
             """\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日\s]+\d{1,2}:\d{2}"""
         )

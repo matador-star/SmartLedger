@@ -64,6 +64,7 @@ import com.smartledger.app.stats.NamedAmount
 import com.smartledger.app.ui.theme.CompactTopBar
 import com.smartledger.app.ui.theme.GlassCard
 import com.smartledger.core.common.money.MoneyUtils
+import com.smartledger.core.common.money.CurrencyUtils
 import com.smartledger.core.model.Expense
 import com.smartledger.core.model.TransactionDirection
 import java.time.Instant
@@ -594,7 +595,7 @@ private fun DailyTransactionCard(transaction: Expense, onClick: () -> Unit) {
                 )
             }
             Text(
-                "${if (transaction.direction == TransactionDirection.INCOME) "+" else "−"}${MoneyUtils.formatYuan(transaction.amountFen)}",
+                "${if (transaction.direction == TransactionDirection.INCOME) "+" else "−"}${if (transaction.currency == "CNY") MoneyUtils.formatYuan(transaction.amountFen) else CurrencyUtils.format(transaction.amountFen, transaction.currency)}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = if (transaction.direction == TransactionDirection.INCOME) {

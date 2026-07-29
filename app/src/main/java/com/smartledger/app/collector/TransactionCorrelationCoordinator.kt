@@ -1,14 +1,19 @@
 package com.smartledger.app.collector
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.smartledger.app.MainActivity
 import com.smartledger.app.parser.ParserUtils
+import com.smartledger.core.common.money.CurrencyUtils
 import com.smartledger.app.work.PendingExpenseWorker
 import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.model.ExpenseSource
@@ -67,6 +72,7 @@ class TransactionCorrelationCoordinator @Inject constructor(
             it.packageName == packageName &&
                 it.parsed.source != parsed.source &&
                 it.parsed.amountFen == parsed.amountFen &&
+                it.parsed.currency == parsed.currency &&
                 it.parsed.direction == parsed.direction &&
                 kotlin.math.abs(it.parsed.transactionTime - parsed.transactionTime) <= WINDOW_MS
         }
@@ -140,7 +146,10 @@ class TransactionCorrelationCoordinator @Inject constructor(
             a.externalTxnId != b.externalTxnId
 
     private fun isRealMerchant(value: String): Boolean = value.isNotBlank() && value != "未知商户" &&
-        value !in setOf("微信支付", "支付宝", "支付成功", "付款成功")
+        value !in setOf(
+            "微信支付", "支付宝", "支付成功", "付款成功", "银行消费",
+            "信用卡消费", "境外消费", "未知对方"
+        )
 
     private fun scheduleFlush(id: String) {
         val request = OneTimeWorkRequestBuilder<PendingExpenseWorker>()
@@ -161,12 +170,12 @@ class TransactionCorrelationCoordinator @Inject constructor(
         )
         val notification = NotificationCompat.Builder(context, LedgerNotifications.ENTRY_CHANNEL)
             .setSmallIcon(com.smartledger.app.R.drawable.ic_launcher)
-            .setContentTitle("已入账  ¥${"%.2f".format(expense.amountFen / 100.0)}")
+            .setContentTitle("已入账  ${CurrencyUtils.format(expense.amountFen, expense.currency)}")
             .setContentText("${expense.merchant}$productHint")
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(UUID.randomUUID().hashCode(), notification) }
+        notifyIfAllowed(UUID.randomUUID().hashCode(), notification)
     }
 
     private fun postDecisionNotification(first: PendingCapture, second: PendingCapture) {
@@ -174,7 +183,7 @@ class TransactionCorrelationCoordinator @Inject constructor(
             context, first.id.hashCode(), Intent(context, MainActivity::class.java),
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
         )
-        val text = "¥${"%.2f".format(first.parsed.amountFen / 100.0)} · ${first.parsed.payMethod.label} · 相隔 ${kotlin.math.abs(first.capturedAt - second.capturedAt) / 1000} 秒"
+        val text = "${CurrencyUtils.format(first.parsed.amountFen, first.parsed.currency)} · ${first.parsed.payMethod.label} · 相隔 ${kotlin.math.abs(first.capturedAt - second.capturedAt) / 1000} 秒"
         val merge = decisionPendingIntent(first.id, PendingExpenseDecisionReceiver.ACTION_MERGE)
         val keepBoth = decisionPendingIntent(first.id, PendingExpenseDecisionReceiver.ACTION_KEEP_BOTH)
         val notification = NotificationCompat.Builder(context, LedgerNotifications.CONFIRM_CHANNEL)
@@ -187,7 +196,15 @@ class TransactionCorrelationCoordinator @Inject constructor(
             .setOngoing(true)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(first.id.hashCode(), notification) }
+        notifyIfAllowed(first.id.hashCode(), notification)
+    }
+
+    /** Android 13+ 仅在通知权限已授予时投递，避免采集链路因权限异常中断。 @author liujunjie */
+    private fun notifyIfAllowed(id: Int, notification: android.app.Notification) {
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (allowed) runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
     }
 
     private fun decisionPendingIntent(pairId: String, action: String): android.app.PendingIntent {
@@ -219,7 +236,9 @@ class TransactionCorrelationCoordinator @Inject constructor(
         .putString(key, JSONArray(value).toString()).apply()
     private fun encode(c: PendingCapture) = JSONObject()
         .put("id", c.id).put("rawId", c.rawId).put("pkg", c.packageName).put("sourceKey", c.sourceKey)
-        .put("capturedAt", c.capturedAt).put("amount", c.parsed.amountFen).put("merchant", c.parsed.merchant)
+        .put("capturedAt", c.capturedAt).put("amount", c.parsed.amountFen).put("currency", c.parsed.currency)
+        .put("converted", c.parsed.convertedAmountFen).put("rate", c.parsed.exchangeRateToCny)
+        .put("rateDate", c.parsed.exchangeRateDate).put("merchant", c.parsed.merchant)
         .put("product", c.parsed.productName).put("pay", c.parsed.payMethod.name).put("source", c.parsed.source.name)
         .put("direction", c.parsed.direction.name).put("time", c.parsed.transactionTime).put("confidence", c.parsed.confidence)
         .put("raw", c.parsed.rawData).put("externalId", c.parsed.externalTxnId).put("category", c.parsed.categoryHint).put("note", c.parsed.note)
@@ -227,6 +246,10 @@ class TransactionCorrelationCoordinator @Inject constructor(
         o.getString("id"), o.getString("rawId"), o.getString("pkg"), o.getString("sourceKey"), o.getLong("capturedAt"),
         ParsedExpense(
             amountFen = o.getLong("amount"),
+            currency = o.optString("currency", "CNY"),
+            convertedAmountFen = if (o.isNull("converted")) null else o.optLong("converted"),
+            exchangeRateToCny = if (o.isNull("rate")) null else o.optDouble("rate"),
+            exchangeRateDate = o.optString("rateDate").ifBlank { null },
             merchant = o.getString("merchant"),
             productName = o.optString("product"),
             payMethod = PayMethod.valueOf(o.getString("pay")),
