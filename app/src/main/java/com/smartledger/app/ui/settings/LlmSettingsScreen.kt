@@ -64,6 +64,7 @@ import com.smartledger.app.llm.LlmProtocol
 @Composable
 fun LlmSettingsScreen(
     onBack: () -> Unit,
+    onOpenLogs: () -> Unit,
     viewModel: LlmSettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -119,6 +120,12 @@ fun LlmSettingsScreen(
                 Button(onClick = viewModel::startAdd, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Text("添加模型配置", modifier = Modifier.padding(start = 8.dp))
+                }
+                OutlinedButton(onClick = viewModel::startDeepSeek, modifier = Modifier.fillMaxWidth()) {
+                    Text("配置 DeepSeek（只需填写 API Key）")
+                }
+                OutlinedButton(onClick = onOpenLogs, modifier = Modifier.fillMaxWidth()) {
+                    Text("查看大模型请求记录")
                 }
                 Text(
                     "支持 OpenAI Responses、OpenAI Chat Compatible、Anthropic Messages；Gemini 以后加入。",

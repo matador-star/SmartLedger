@@ -97,7 +97,9 @@ internal fun <T> buildStructuredCorrectionBatches(entries: List<T>): List<List<T
  * @since 2026/7/29
  */
 @Singleton
-class LlmReceiptClient @Inject constructor() {
+class LlmReceiptClient @Inject constructor(
+    private val requestLogs: LlmRequestLogRepository
+) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -144,6 +146,7 @@ class LlmReceiptClient @Inject constructor() {
         require(redactedText.isNotBlank() || requestImages.isNotEmpty()) { "文件中没有可解析内容" }
         val reply = requestText(
             config = config,
+            operation = "账单解析",
             prompt = buildParsePrompt(redactedText, requestImages.isNotEmpty(), documentHint),
             images = requestImages,
             maxTokens = 4_096
@@ -186,6 +189,7 @@ class LlmReceiptClient @Inject constructor() {
                 }
                 val reply = requestText(
                     config = config,
+                    operation = "结构化账单纠偏",
                     prompt = buildStructuredCorrectionPrompt(input, categoryNames),
                     images = emptyList(),
                     maxTokens = STRUCTURED_CORRECTION_MAX_TOKENS
@@ -205,6 +209,7 @@ class LlmReceiptClient @Inject constructor() {
         return runCatching {
             val reply = requestText(
                 config = config,
+                operation = "连接测试",
                 prompt = "Reply exactly OK.",
                 images = emptyList(),
                 maxTokens = 32,
@@ -254,6 +259,7 @@ class LlmReceiptClient @Inject constructor() {
         }
         return requestText(
             config = config,
+            operation = "消费分析",
             prompt = """
                 你是谨慎的个人财务分析师。仅根据下方脱敏统计，用中文输出 4-6 句纯文本：
                 1. 收支和结构；2. 时间/商户异常；3. 可执行的节省建议；4. 明确说明数据不足处。
@@ -267,6 +273,7 @@ class LlmReceiptClient @Inject constructor() {
 
     private fun requestText(
         config: ResolvedLlmConfig,
+        operation: String,
         prompt: String,
         images: List<Bitmap>,
         maxTokens: Int,
@@ -297,15 +304,37 @@ class LlmReceiptClient @Inject constructor() {
                 .callTimeout(it, TimeUnit.SECONDS)
                 .build()
         } ?: client
-        requestClient.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw LlmRequestException.from(response.code, raw, config.apiKey)
+        val requestedAt = System.currentTimeMillis()
+        val started = System.nanoTime()
+        var output = ""
+        var failure = ""
+        try {
+            requestClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw LlmRequestException.from(response.code, raw, config.apiKey)
+                }
+                val root = runCatching { JSONObject(raw) }
+                    .getOrElse { error("模型返回了无法解析的响应") }
+                output = extractText(config.protocol, root)
+                    .ifBlank { error("模型响应中没有文本内容") }
+                return output
             }
-            val root = runCatching { JSONObject(raw) }
-                .getOrElse { error("模型返回了无法解析的响应") }
-            return extractText(config.protocol, root)
-                .ifBlank { error("模型响应中没有文本内容") }
+        } catch (error: Exception) {
+            failure = error.message.orEmpty().replace(config.apiKey, "***")
+            throw error
+        } finally {
+            runCatching {
+                requestLogs.record(
+                    config = config,
+                    operation = operation,
+                    requestedAt = requestedAt,
+                    durationMs = (System.nanoTime() - started) / 1_000_000,
+                    prompt = prompt,
+                    response = output,
+                    error = failure
+                )
+            }
         }
     }
 
@@ -483,7 +512,7 @@ class LlmReceiptClient @Inject constructor() {
         categoryNames: List<String>
     ): String = """
         你是账单语义校对器。本地程序已经准确读取结构化表格，金额、日期、币种、收支原文和交易号均为事实，禁止重新生成或修改这些字段。
-        你只负责规范商户/商品名称、选择分类，并在证据明确时纠正交易类型和资金方向。
+        你只负责规范商户/商品名称、选择分类，并在证据明确时纠正交易类型；资金方向由本地读取的收/支原文锁定。
         可用分类：${categoryNames.joinToString("、")}。
 
         只输出合法 JSON，不要 Markdown：
@@ -493,7 +522,7 @@ class LlmReceiptClient @Inject constructor() {
         1. index 必须原样返回；只输出有分类建议或确需纠正的记录。
         2. category 必须来自可用分类；无法判断时用“其他”。
         3. transaction_type 仅可为 PURCHASE、REFUND、TRANSFER、FEE、OTHER 或 null。
-        4. direction 仅可为 EXPENSE、INCOME 或 null；退款为 INCOME+REFUND。
+        4. direction 必须为 null，不得覆盖本地读取的收/支方向。
         5. 不得把提现、充值、账户互转、信用卡还款判断为日常消费。
         6. 不确定时返回 null，不得臆造商户或商品。
         7. 省略值为 null 的字段，reason 不超过 12 个汉字，以减少响应长度。

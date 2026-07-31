@@ -77,6 +77,25 @@ class LlmSettingsViewModel @Inject constructor(
         }
     }
 
+    /** DeepSeek 官方 OpenAI 兼容接口预设，用户只需填写 API Key。 @author liujunjie */
+    fun startDeepSeek() {
+        _uiState.update {
+            it.copy(
+                editorVisible = true,
+                editingId = "",
+                name = "DeepSeek",
+                protocol = LlmProtocol.OPENAI_CHAT_COMPATIBLE,
+                baseUrl = "https://api.deepseek.com",
+                model = "deepseek-chat",
+                apiKeyInput = "",
+                hasStoredApiKey = false,
+                visionEnabled = false,
+                makeDefault = true,
+                message = "只需填写 DeepSeek API Key"
+            )
+        }
+    }
+
     fun startEdit(profileId: String) {
         val profile = llmSettings.profile(profileId) ?: return
         _uiState.update {
