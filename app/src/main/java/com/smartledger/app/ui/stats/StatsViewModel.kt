@@ -39,6 +39,11 @@ enum class StatsPeriod(val label: String) {
     CUSTOM("自定义")
 }
 
+/** 统计页收支维度筛选，同时驱动账单明细和分析图表。 @author liujunjie */
+enum class TransactionListFilter(val label: String) {
+    ALL("全部"), EXPENSE("支出"), INCOME("收入")
+}
+
 /** A local-time, start-inclusive/end-exclusive statistics window. @author liujunjie */
 data class StatsWindow(
     val period: StatsPeriod,
@@ -157,6 +162,8 @@ data class StatsUiState(
     val expenseFen: Long = 0L,
     val incomeFen: Long = 0L,
     val transactions: List<Expense> = emptyList(),
+    val transactionFilter: TransactionListFilter = TransactionListFilter.ALL,
+    val analysisDirection: TransactionDirection = TransactionDirection.EXPENSE,
     val analysis: SpendAnalysis? = null,
     val llmSummary: String = "",
     val llmLoading: Boolean = false,
@@ -184,6 +191,7 @@ class StatsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val periodState = MutableStateFlow(StatsDateRanges.windowFor(StatsPeriod.WEEK))
+    private val transactionFilter = MutableStateFlow(TransactionListFilter.ALL)
     private val llmBits = MutableStateFlow(LlmUiBits())
 
     private val baseFlow = periodState.flatMapLatest { window ->
@@ -198,25 +206,40 @@ class StatsViewModel @Inject constructor(
                 endExclusive = window.endExclusive,
                 expenseFen = expense,
                 incomeFen = income,
-                transactions = transactions,
-                analysis = SpendAnalyzer.analyze(
-                    expenses = transactions.map { expense ->
-                        expense.copy(amountFen = expense.statisticsAmountFen, currency = "CNY")
-                    },
-                    startInclusive = window.startInclusive,
-                    endExclusive = window.endExclusive
-                )
+                transactions = transactions
             )
         }
     }
 
-    val uiState: StateFlow<StatsUiState> = combine(baseFlow, llmBits) { base, llm ->
-        base.copy(llmSummary = llm.summary, llmLoading = llm.loading, message = llm.message)
+    val uiState: StateFlow<StatsUiState> = combine(baseFlow, llmBits, transactionFilter) { base, llm, filter ->
+        val focusDirection = if (filter == TransactionListFilter.INCOME) {
+            TransactionDirection.INCOME
+        } else {
+            TransactionDirection.EXPENSE
+        }
+        base.copy(
+            transactionFilter = filter,
+            analysisDirection = focusDirection,
+            analysis = SpendAnalyzer.analyze(
+                expenses = base.transactions,
+                startInclusive = base.startInclusive,
+                endExclusive = base.endExclusive,
+                focusDirection = focusDirection
+            ),
+            llmSummary = llm.summary,
+            llmLoading = llm.loading,
+            message = llm.message
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsUiState())
 
     fun setPeriod(period: StatsPeriod) {
         if (period == StatsPeriod.CUSTOM) return
         periodState.value = StatsDateRanges.windowFor(period)
+        llmBits.value = LlmUiBits()
+    }
+
+    fun setTransactionFilter(filter: TransactionListFilter) {
+        transactionFilter.value = filter
         llmBits.value = LlmUiBits()
     }
 
@@ -253,4 +276,5 @@ class StatsViewModel @Inject constructor(
             }
         }
     }
+
 }

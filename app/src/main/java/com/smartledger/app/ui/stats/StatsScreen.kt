@@ -33,6 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +84,7 @@ import kotlin.math.max
 @Composable
 fun StatsScreen(
     onExpenseClick: (String) -> Unit = {},
+    onOpenCleanup: () -> Unit = {},
     viewModel: StatsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -120,11 +122,17 @@ fun StatsScreen(
                     }
                 )
             }
-            item { OverviewCard(state) }
-            item { TrendCard(state.analysis?.dailyTrend.orEmpty()) }
+            item { OverviewCard(state, viewModel::setTransactionFilter) }
+            item {
+                OutlinedButton(onClick = onOpenCleanup, modifier = Modifier.fillMaxWidth()) {
+                    Text("预览脏数据清理")
+                }
+            }
+            val analysisLabel = if (state.analysisDirection == TransactionDirection.INCOME) "收入" else "支出"
+            item { TrendCard(analysisLabel, state.analysis?.dailyTrend.orEmpty()) }
             item {
                 Text(
-                    "支出分布",
+                    "${analysisLabel}分布",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 4.dp)
@@ -132,40 +140,79 @@ fun StatsScreen(
             }
             item {
                 DistributionCard(
-                    title = "消费分类",
-                    subtitle = "钱主要花在了哪里",
+                    title = if (state.analysisDirection == TransactionDirection.INCOME) "收入分类" else "消费分类",
+                    subtitle = if (state.analysisDirection == TransactionDirection.INCOME) "收入主要来自哪里" else "钱主要花在了哪里",
                     items = state.analysis?.categoryBreakdown.orEmpty()
                 )
             }
             item {
                 DistributionCard(
-                    title = "支付方式",
-                    subtitle = "支付宝、微信、银行卡等来源占比",
+                    title = if (state.analysisDirection == TransactionDirection.INCOME) "收款方式" else "支付方式",
+                    subtitle = if (state.analysisDirection == TransactionDirection.INCOME) "银行卡、微信等入账方式占比" else "支付宝、微信、银行卡等来源占比",
                     items = state.analysis?.paymentBreakdown.orEmpty(),
                     colorShift = 2
                 )
             }
             item {
                 DistributionCard(
-                    title = "消费时段",
+                    title = if (state.analysisDirection == TransactionDirection.INCOME) "入账时段" else "消费时段",
                     subtitle = "夜间包含 23:00–06:00",
                     items = state.analysis?.hourBuckets.orEmpty(),
                     colorShift = 4
                 )
             }
-            if (state.period == StatsPeriod.DAY) {
-                item {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "当日明细",
+                        if (state.period == StatsPeriod.DAY) "当日明细" else "本期账单明细",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 4.dp)
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TransactionListFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = state.transactionFilter == filter,
+                                onClick = { viewModel.setTransactionFilter(filter) },
+                                label = { Text(filter.label) }
+                            )
+                        }
+                    }
                 }
-                if (state.transactions.isEmpty()) {
-                    item { EmptyCard("这一天还没有账单") }
-                } else {
-                    items(state.transactions, key = { it.id }) { transaction ->
+            }
+            val visibleTransactions = state.transactions.filter { transaction ->
+                when (state.transactionFilter) {
+                    TransactionListFilter.ALL -> true
+                    TransactionListFilter.EXPENSE -> transaction.direction == TransactionDirection.EXPENSE
+                    TransactionListFilter.INCOME -> transaction.direction == TransactionDirection.INCOME
+                }
+            }
+            if (visibleTransactions.isEmpty()) {
+                item { EmptyCard("当前周期没有${state.transactionFilter.takeIf { it != TransactionListFilter.ALL }?.label.orEmpty()}账单") }
+            } else {
+                val groups = visibleTransactions.groupBy { transaction ->
+                    Instant.ofEpochMilli(transaction.transactionTime)
+                        .atZone(ZoneId.systemDefault()).toLocalDate()
+                }
+                groups.forEach { (date, transactions) ->
+                    if (state.period != StatsPeriod.DAY) {
+                        item(key = "date-$date") {
+                            val summaryDirection = if (state.transactionFilter == TransactionListFilter.INCOME) {
+                                TransactionDirection.INCOME
+                            } else {
+                                TransactionDirection.EXPENSE
+                            }
+                            val amount = transactions
+                                .filter { it.direction == summaryDirection }
+                                .sumOf { it.statisticsAmountFen }
+                            Text(
+                                "${date.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))} · ${transactions.size}笔 · ${summaryDirection.label}${MoneyUtils.formatYuan(amount)}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    items(transactions, key = { it.id }) { transaction ->
                         DailyTransactionCard(
                             transaction = transaction,
                             onClick = { onExpenseClick(transaction.id) }
@@ -299,7 +346,10 @@ private fun PeriodNavigator(
 }
 
 @Composable
-private fun OverviewCard(state: StatsUiState) {
+private fun OverviewCard(
+    state: StatsUiState,
+    onFilterSelected: (TransactionListFilter) -> Unit
+) {
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -325,12 +375,16 @@ private fun OverviewCard(state: StatsUiState) {
                     label = "支出",
                     amountFen = state.expenseFen,
                     color = MaterialTheme.colorScheme.tertiary,
+                    selected = state.transactionFilter == TransactionListFilter.EXPENSE,
+                    onClick = { onFilterSelected(TransactionListFilter.EXPENSE) },
                     modifier = Modifier.weight(1f)
                 )
                 OverviewMetric(
                     label = "收入",
                     amountFen = state.incomeFen,
                     color = MaterialTheme.colorScheme.primary,
+                    selected = state.transactionFilter == TransactionListFilter.INCOME,
+                    onClick = { onFilterSelected(TransactionListFilter.INCOME) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -347,8 +401,21 @@ private fun OverviewCard(state: StatsUiState) {
 }
 
 @Composable
-private fun OverviewMetric(label: String, amountFen: Long, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+private fun OverviewMetric(
+    label: String,
+    amountFen: Long,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) color.copy(alpha = 0.12f) else Color.Transparent
+    ) {
+    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             MoneyUtils.formatYuan(amountFen),
@@ -359,19 +426,20 @@ private fun OverviewMetric(label: String, amountFen: Long, color: Color, modifie
             overflow = TextOverflow.Ellipsis
         )
     }
+    }
 }
 
 @Composable
-private fun TrendCard(points: List<NamedAmount>) {
+private fun TrendCard(directionLabel: String, points: List<NamedAmount>) {
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("支出趋势", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${directionLabel}趋势", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (points.isEmpty() || points.none { it.amountFen > 0 }) {
                 Text(
-                    "当前周期暂无支出趋势",
+                    "当前周期暂无${directionLabel}趋势",
                     modifier = Modifier.padding(vertical = 28.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -583,7 +651,12 @@ private fun DailyTransactionCard(transaction: Expense, onClick: () -> Unit) {
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(transaction.merchant.ifBlank { "未命名账单" }, style = MaterialTheme.typography.titleSmall)
-                val detail = listOf(time, transaction.categoryName, transaction.payMethodLabel)
+                val detail = listOf(
+                    time,
+                    transaction.categoryName,
+                    transaction.payMethodLabel,
+                    if (transaction.excludedFromStatistics) "不计入统计" else ""
+                )
                     .filter { it.isNotBlank() }
                     .joinToString(" · ")
                 Text(

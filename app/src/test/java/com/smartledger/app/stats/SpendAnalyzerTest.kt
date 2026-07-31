@@ -65,6 +65,39 @@ class SpendAnalyzerTest {
         assertTrue(result.topProducts.none { it.name == "未标注商品" || it.name.isBlank() })
     }
 
+    @Test
+    fun `income focus drives trend and distribution dimensions`() {
+        val records = listOf(
+            record("expense", 1_200, 10, TransactionDirection.EXPENSE, "餐饮", "微信"),
+            record("income", 8_000, 11, TransactionDirection.INCOME, "工资", "银行卡")
+        )
+
+        val result = SpendAnalyzer.analyze(
+            records,
+            zoneId = zoneId,
+            focusDirection = TransactionDirection.INCOME
+        )
+
+        assertEquals(listOf("工资"), result.categoryBreakdown.map { it.name })
+        assertEquals(listOf("银行卡"), result.paymentBreakdown.map { it.name })
+        assertEquals(8_000L, result.dailyTrend.sumOf { it.amountFen })
+    }
+
+    @Test
+    fun `jpy records use converted cny fen in every aggregate`() {
+        val jpy = record("jpy", 2_860, 12).copy(
+            currency = "JPY",
+            convertedAmountFen = 13_728,
+            exchangeRateToCny = 0.048
+        )
+
+        val result = SpendAnalyzer.analyze(listOf(jpy), zoneId = zoneId)
+
+        assertEquals(13_728L, result.expenseFen)
+        assertEquals(13_728L, result.categoryBreakdown.single().amountFen)
+        assertEquals(13_728L, result.dailyTrend.sumOf { it.amountFen })
+    }
+
     private fun record(
         id: String,
         amountFen: Long,

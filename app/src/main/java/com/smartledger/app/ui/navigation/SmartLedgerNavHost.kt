@@ -55,10 +55,13 @@ import com.smartledger.app.ui.settings.BiometricSettingsScreen
 import com.smartledger.app.ui.settings.CollectionSettingsScreen
 import com.smartledger.app.ui.settings.LedgerCatalogSettingsScreen
 import com.smartledger.app.ui.settings.LlmSettingsScreen
+import com.smartledger.app.ui.settings.LlmRequestLogsScreen
+import com.smartledger.app.ui.settings.LlmRequestLogDetailScreen
 import com.smartledger.app.ui.settings.PhotoGalleryScreen
 import com.smartledger.app.ui.settings.SettingsScreen
 import com.smartledger.app.ui.settings.SmartToolsSettingsScreen
 import com.smartledger.app.ui.stats.StatsScreen
+import com.smartledger.app.ui.stats.LedgerCleanupScreen
 
 /**
  * 方法描述:主导航路由常量
@@ -76,12 +79,15 @@ import com.smartledger.app.ui.stats.StatsScreen
 object Routes {
     const val HOME = "home"
     const val STATS = "stats"
+    const val CLEANUP = "cleanup"
     const val ADD = "add"
     const val SETTINGS = "settings"
     const val PERMISSIONS = "permissions"
     const val DIAGNOSTICS = "diagnostics"
     const val IMPORT = "import"
     const val LLM_SETTINGS = "llm_settings"
+    const val LLM_LOGS = "llm_logs"
+    const val LLM_LOG_DETAIL = "llm_log/{logId}"
     const val APPEARANCE = "appearance"
     const val PHOTO_GALLERY = "photo_gallery"
     const val SMART_TOOLS = "smart_tools"
@@ -104,6 +110,7 @@ object Routes {
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
     fun detail(expenseId: String): String = "detail/$expenseId"
+    fun llmLog(logId: String): String = "llm_log/$logId"
 }
 
 /**
@@ -250,7 +257,14 @@ fun SmartLedgerNavHost() {
             }
             composable(Routes.STATS) {
                 StatsScreen(
-                    onExpenseClick = { id -> navController.navigate(Routes.detail(id)) }
+                    onExpenseClick = { id -> navController.navigate(Routes.detail(id)) },
+                    onOpenCleanup = { navController.navigate(Routes.CLEANUP) }
+                )
+            }
+            composable(Routes.CLEANUP) {
+                LedgerCleanupScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenExpense = { id -> navController.navigate(Routes.detail(id)) }
                 )
             }
             composable(Routes.ADD) {
@@ -303,7 +317,25 @@ fun SmartLedgerNavHost() {
                 )
             }
             composable(Routes.LLM_SETTINGS) {
-                LlmSettingsScreen(onBack = { navController.popBackStack() })
+                LlmSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenLogs = { navController.navigate(Routes.LLM_LOGS) }
+                )
+            }
+            composable(Routes.LLM_LOGS) {
+                LlmRequestLogsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenDetail = { navController.navigate(Routes.llmLog(it)) }
+                )
+            }
+            composable(
+                route = Routes.LLM_LOG_DETAIL,
+                arguments = listOf(navArgument("logId") { type = NavType.StringType })
+            ) { entry ->
+                LlmRequestLogDetailScreen(
+                    logId = entry.arguments?.getString("logId").orEmpty(),
+                    onBack = { navController.popBackStack() }
+                )
             }
             composable(
                 route = Routes.DETAIL,

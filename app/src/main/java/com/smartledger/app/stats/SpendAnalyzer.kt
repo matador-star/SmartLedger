@@ -48,18 +48,26 @@ object SpendAnalyzer {
         expenses: List<Expense>,
         startInclusive: Long? = null,
         endExclusive: Long? = null,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        focusDirection: TransactionDirection = TransactionDirection.EXPENSE
     ): SpendAnalysis {
-        val out = expenses.filter { it.direction == TransactionDirection.EXPENSE }
-        val income = expenses.filter { it.direction == TransactionDirection.INCOME }
+        // All dimensions use CNY fen. Foreign-currency source amounts must never
+        // be summed directly with CNY; records without a reliable rate contribute 0.
+        val normalized = expenses.filterNot { it.excludedFromStatistics }.map {
+            val cnyFen = it.statisticsAmountFen
+            it.copy(amountFen = cnyFen, currency = "CNY", convertedAmountFen = cnyFen)
+        }
+        val out = normalized.filter { it.direction == TransactionDirection.EXPENSE }
+        val income = normalized.filter { it.direction == TransactionDirection.INCOME }
+        val focused = if (focusDirection == TransactionDirection.INCOME) income else out
 
-        val topMerchants = out
+        val topMerchants = focused
             .groupBy { it.merchant.ifBlank { "未知商户" } }
             .map { (name, values) -> NamedAmount(name, values.sumOf { it.amountFen }, values.size) }
             .sortedWith(compareByDescending<NamedAmount> { it.count }.thenByDescending { it.amountFen })
             .take(5)
 
-        val topProducts = out
+        val topProducts = focused
             .mapNotNull { expense ->
                 expense.productName.trim().takeIf { it.isNotBlank() }?.let { it to expense }
             }
@@ -68,12 +76,12 @@ object SpendAnalyzer {
             .sortedWith(compareByDescending<NamedAmount> { it.count }.thenByDescending { it.amountFen })
             .take(5)
 
-        val categoryBreakdown = out
+        val categoryBreakdown = focused
             .groupBy { it.categoryName.ifBlank { "未分类" } }
             .map { (name, values) -> NamedAmount(name, values.sumOf { it.amountFen }, values.size) }
             .sortedByDescending { it.amountFen }
 
-        val paymentBreakdown = out
+        val paymentBreakdown = focused
             .groupBy { expense ->
                 expense.payMethodLabel.ifBlank { expense.payMethod.label }.ifBlank { "其他" }
             }
@@ -87,7 +95,7 @@ object SpendAnalyzer {
             "晚间 18:00–23:00" to { hour: Int -> hour in 18 until 23 }
         )
         val hourBuckets = timeDefinitions.map { (name, contains) ->
-            val values = out.filter { expense ->
+            val values = focused.filter { expense ->
                 contains(Instant.ofEpochMilli(expense.transactionTime).atZone(zoneId).hour)
             }
             NamedAmount(name, values.sumOf { it.amountFen }, values.size)
@@ -99,12 +107,14 @@ object SpendAnalyzer {
             "大额（¥200–1,000）" to { fen: Long -> fen in 20_000 until 100_000 },
             "高额（≥ ¥1,000）" to { fen: Long -> fen >= 100_000 }
         ).map { (name, contains) ->
-            val values = out.filter { contains(it.amountFen) }
+            val values = focused.filter { contains(it.amountFen) }
             NamedAmount(name, values.sumOf { it.amountFen }, values.size)
         }
 
-        val dailyTrend = buildDailyTrend(out, startInclusive, endExclusive, zoneId)
+        val dailyTrend = buildDailyTrend(focused, startInclusive, endExclusive, zoneId)
         val ruleInsights = buildRuleInsights(
+            focused = focused,
+            focusDirection = focusDirection,
             out = out,
             income = income,
             categories = categoryBreakdown,
@@ -163,6 +173,8 @@ object SpendAnalyzer {
     }
 
     private fun buildRuleInsights(
+        focused: List<Expense>,
+        focusDirection: TransactionDirection,
         out: List<Expense>,
         income: List<Expense>,
         categories: List<NamedAmount>,
@@ -172,22 +184,23 @@ object SpendAnalyzer {
         tiers: List<NamedAmount>
     ): List<String> {
         if (out.isEmpty() && income.isEmpty()) return emptyList()
-        val total = out.sumOf { it.amountFen }.coerceAtLeast(1L)
+        val total = focused.sumOf { it.amountFen }.coerceAtLeast(1L)
+        val directionLabel = if (focusDirection == TransactionDirection.INCOME) "收入" else "支出"
         return buildList {
             categories.firstOrNull()?.takeIf { it.amountFen > 0 }?.let {
-                add("${it.name}是主要支出，占比 ${it.amountFen * 100 / total}%")
+                add("${it.name}是主要$directionLabel，占比 ${it.amountFen * 100 / total}%")
             }
             timeBuckets.maxByOrNull { it.amountFen }?.takeIf { it.amountFen > 0 }?.let {
-                add("消费高峰集中在${it.name.substringBefore(' ')}，共 ${it.count} 笔")
+                add("${directionLabel}高峰集中在${it.name.substringBefore(' ')}，共 ${it.count} 笔")
             }
             payments.firstOrNull()?.takeIf { it.amountFen > 0 }?.let {
-                add("最常用的支付来源是${it.name}，占比 ${it.amountFen * 100 / total}%")
+                add("主要${if (focusDirection == TransactionDirection.INCOME) "收款" else "支付"}方式是${it.name}，占比 ${it.amountFen * 100 / total}%")
             }
             merchants.firstOrNull()?.takeIf { it.count >= 2 }?.let {
                 add("${it.name}出现 ${it.count} 次，是本期最高频商户")
             }
             tiers.lastOrNull()?.takeIf { it.count > 0 }?.let {
-                add("有 ${it.count} 笔千元以上支出，建议核对必要性")
+                add("有 ${it.count} 笔千元以上$directionLabel，建议重点核对")
             }
             if (income.isNotEmpty() && out.sumOf { it.amountFen } > income.sumOf { it.amountFen }) {
                 add("本期支出高于收入，请关注现金流")
