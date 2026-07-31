@@ -269,8 +269,14 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onDelete: () -> Un
                     if (expense.productName.isNotBlank()) {
                         Text(expense.productName, style = MaterialTheme.typography.bodySmall)
                     }
+                    val detail = listOf(
+                        timeText,
+                        expense.categoryName,
+                        expense.payMethodLabel,
+                        if (expense.excludedFromStatistics) "不计入统计" else ""
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
                     Text(
-                        "$timeText · ${expense.categoryName} · ${expense.payMethodLabel}",
+                        detail,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

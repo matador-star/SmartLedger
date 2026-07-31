@@ -411,11 +411,6 @@ class ImportReceiptViewModel @Inject constructor(
                 val correctedDrafts = latest.drafts.map { draft ->
                     val correction = correctionByIndex[draft.id] ?: return@map draft
                     val correctedType = correction.transactionType ?: draft.transactionType
-                    val correctedDirection = when (correctedType) {
-                        TransactionType.REFUND -> TransactionDirection.INCOME
-                        TransactionType.PURCHASE, TransactionType.FEE -> TransactionDirection.EXPENSE
-                        TransactionType.TRANSFER, TransactionType.OTHER -> correction.direction ?: draft.direction
-                    }
                     val categoryId = correction.categoryHint?.let { hint ->
                         latest.categories.firstOrNull {
                             it.name.equals(hint, true) || it.id.equals(hint, true)
@@ -426,9 +421,16 @@ class ImportReceiptViewModel @Inject constructor(
                         productName = correction.productName?.takeIf(String::isNotBlank) ?: draft.productName,
                         categoryId = categoryId,
                         transactionType = correctedType,
-                        direction = correctedDirection,
+                        // 结构化账单的“收/支”列是事实字段，模型不得覆盖。
+                        direction = draft.direction,
                         confidence = correction.confidence ?: draft.confidence,
-                        warnings = (draft.warnings + listOfNotNull(correction.reason?.let { "AI 纠偏：$it" })).distinct()
+                        warnings = (
+                            draft.warnings + listOfNotNull(
+                                correction.reason?.let { "AI 纠偏：$it" },
+                                correction.direction?.takeIf { it != draft.direction }
+                                    ?.let { "已忽略 AI 方向建议：以账单收/支原文为准" }
+                            )
+                        ).distinct()
                     )
                 }
                 latest.copy(

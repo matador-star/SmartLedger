@@ -1,5 +1,6 @@
 package com.smartledger.app.ui.home
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartledger.core.common.time.DayRange
@@ -7,7 +8,9 @@ import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.model.CategorySpend
 import com.smartledger.core.model.Expense
 import com.smartledger.core.model.TransactionDirection
+import com.smartledger.app.collector.LedgerNotifications
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -50,7 +53,8 @@ data class HomeUiState(
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val repository: ExpenseRepository
+    private val repository: ExpenseRepository,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private val todayStart = DayRange.startOfTodayMillis()
@@ -63,7 +67,9 @@ class HomeViewModel @Inject constructor(
     ) { total, categories, expenses ->
         HomeUiState(
             todayTotalFen = total,
-            todayCount = expenses.count { it.direction == TransactionDirection.EXPENSE },
+            todayCount = expenses.count {
+                it.direction == TransactionDirection.EXPENSE && !it.excludedFromStatistics
+            },
             categorySpend = categories,
             expenses = expenses
         )
@@ -85,6 +91,7 @@ class HomeViewModel @Inject constructor(
     fun deleteExpense(id: String) {
         viewModelScope.launch {
             repository.deleteExpense(id)
+            LedgerNotifications.cancelEntry(context, id)
         }
     }
 }

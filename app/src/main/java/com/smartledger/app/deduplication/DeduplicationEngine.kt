@@ -57,7 +57,15 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         val start = parsed.transactionTime - windowMs
         val end = parsed.transactionTime + windowMs
         val candidates = findCandidates(parsed.amountFen, start, end)
-        val match = candidates.firstOrNull {
+        val exactTimeMatch = candidates.filter {
+            val sameCoreFields = it.direction == parsed.direction.name &&
+                it.currency == parsed.currency &&
+                kotlin.math.abs(it.transactionTime - parsed.transactionTime) <= EXACT_TIME_WINDOW_MS
+            val supportedSources = isFileToAutoPair(it.source, parsed.source.name) ||
+                (it.source in AUTO_CAPTURE_SOURCES && parsed.source.name in AUTO_CAPTURE_SOURCES)
+            sameCoreFields && supportedSources
+        }.minByOrNull { it.createTime }
+        val match = exactTimeMatch ?: candidates.firstOrNull {
             it.direction == parsed.direction.name &&
                 it.currency == parsed.currency &&
                 ParserUtils.isSimilarMerchant(it.merchant, parsed.merchant)
@@ -92,7 +100,13 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
         incoming: ParsedExpense,
         categoryId: String
     ): ExpenseEntity {
-        val keepIncoming = incoming.confidence >= existing.confidence
+        val incomingSource = incoming.source.name
+        val keepIncoming = when {
+            incomingSource in FILE_IMPORT_SOURCES && existing.source !in FILE_IMPORT_SOURCES -> true
+            existing.source in FILE_IMPORT_SOURCES && incomingSource !in FILE_IMPORT_SOURCES -> false
+            existing.source in AUTO_CAPTURE_SOURCES && incomingSource in AUTO_CAPTURE_SOURCES -> false
+            else -> incoming.confidence >= existing.confidence
+        }
         return existing.copy(
             merchant = if (keepIncoming) incoming.merchant else existing.merchant,
             currency = if (keepIncoming) incoming.currency else existing.currency,
@@ -173,5 +187,17 @@ class DeduplicationEngine @Inject constructor() : DeduplicationHandler {
             note = parsed.note,
             mergedFromIds = null
         )
+    }
+
+    /** 判断微信文件与自动采集是否构成需要优先对账的跨来源组合。 @author liujunjie */
+    private fun isFileToAutoPair(existingSource: String, incomingSource: String): Boolean {
+        return (existingSource in FILE_IMPORT_SOURCES && incomingSource in AUTO_CAPTURE_SOURCES) ||
+            (existingSource in AUTO_CAPTURE_SOURCES && incomingSource in FILE_IMPORT_SOURCES)
+    }
+
+    private companion object {
+        const val EXACT_TIME_WINDOW_MS = 15_000L
+        val AUTO_CAPTURE_SOURCES = setOf("NOTIFICATION", "SMS", "ACCESSIBILITY")
+        val FILE_IMPORT_SOURCES = setOf("FILE_RULE", "FILE_LLM")
     }
 }

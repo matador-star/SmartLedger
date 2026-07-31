@@ -1,10 +1,12 @@
 package com.smartledger.app.ui.detail
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartledger.core.common.money.MoneyUtils
 import com.smartledger.core.common.money.CurrencyUtils
 import com.smartledger.app.currency.ExchangeRateProvider
+import com.smartledger.app.collector.LedgerNotifications
 import com.smartledger.core.database.CatalogRepository
 import com.smartledger.core.database.ExpenseRepository
 import com.smartledger.core.database.entity.PaymentSourceEntity
@@ -13,6 +15,7 @@ import com.smartledger.core.model.Expense
 import com.smartledger.core.model.PayMethod
 import com.smartledger.core.model.TransactionDirection
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +49,7 @@ data class ExpenseDetailUiState(
     val payMethodId: String = PayMethod.CASH.name,
     val payMethodLabel: String = PayMethod.CASH.label,
     val direction: TransactionDirection = TransactionDirection.EXPENSE,
+    val excludedFromStatistics: Boolean = false,
     val note: String = "",
     val message: String = "",
     val saved: Boolean = false,
@@ -69,7 +73,8 @@ data class ExpenseDetailUiState(
 class ExpenseDetailViewModel @Inject constructor(
     private val repository: ExpenseRepository,
     private val catalogRepository: CatalogRepository,
-    private val exchangeRateProvider: ExchangeRateProvider
+    private val exchangeRateProvider: ExchangeRateProvider,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ExpenseDetailUiState())
@@ -130,6 +135,7 @@ class ExpenseDetailViewModel @Inject constructor(
                     payMethodId = expense?.payMethodId ?: PayMethod.CASH.name,
                     payMethodLabel = expense?.payMethodLabel ?: PayMethod.CASH.label,
                     direction = expense?.direction ?: TransactionDirection.EXPENSE,
+                    excludedFromStatistics = expense?.excludedFromStatistics ?: false,
                     note = expense?.note.orEmpty()
                 )
             }
@@ -204,6 +210,10 @@ class ExpenseDetailViewModel @Inject constructor(
     fun onCategoryChange(categoryId: String) = _uiState.update { it.copy(categoryId = categoryId) }
     fun onDirectionChange(direction: TransactionDirection) =
         _uiState.update { it.copy(direction = direction) }
+
+    /** 用户可保留账单凭证但把它排除出所有收支统计。 @author liujunjie */
+    fun onExcludedFromStatisticsChange(excluded: Boolean) =
+        _uiState.update { it.copy(excludedFromStatistics = excluded) }
 
     fun onPaymentSourceChange(sourceId: String, sourceName: String) {
         _uiState.update {
@@ -326,7 +336,8 @@ class ExpenseDetailViewModel @Inject constructor(
                     direction = current.direction,
                     productName = current.productName,
                     payMethodId = current.payMethodId,
-                    payMethodLabel = current.payMethodLabel
+                    payMethodLabel = current.payMethodLabel,
+                    excludedFromStatistics = current.excludedFromStatistics
                 )
                 _uiState.update {
                     it.copy(
@@ -345,6 +356,7 @@ class ExpenseDetailViewModel @Inject constructor(
         val id = _uiState.value.expense?.id ?: return
         viewModelScope.launch {
             repository.deleteExpense(id)
+            LedgerNotifications.cancelEntry(context, id)
             _uiState.update { it.copy(deleted = true) }
         }
     }
