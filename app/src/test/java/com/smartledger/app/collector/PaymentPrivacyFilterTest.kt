@@ -21,4 +21,17 @@ class PaymentPrivacyFilterTest {
     fun `rejects threshold discount promotion`() {
         assertFalse(PaymentPrivacyFilter.looksLikePayment("本周支付满100元减20，限时活动"))
     }
+
+    @Test
+    fun `rejects price only shopping promotions seen on device`() {
+        assertFalse(PaymentPrivacyFilter.looksLikePayment("超多好物，低至1元！"))
+        assertFalse(PaymentPrivacyFilter.looksLikePayment("中医酸梅汤减脂版每天2.78元起！"))
+        assertFalse(PaymentPrivacyFilter.looksLikePayment("配镜节超省攻略来了，1元体验"))
+    }
+
+    @Test
+    fun `rejects amount without transaction action`() {
+        assertFalse(PaymentPrivacyFilter.looksLikePayment("养老金调整20元，点击查看详情"))
+        assertFalse(PaymentPrivacyFilter.looksLikePayment("工资分配方案10870元"))
+    }
 }

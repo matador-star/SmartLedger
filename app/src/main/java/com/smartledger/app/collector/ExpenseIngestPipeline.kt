@@ -204,12 +204,21 @@ class ExpenseIngestPipeline @Inject constructor(
         val llmReady = config.apiKey.isNotBlank() &&
             config.baseUrl.isNotBlank() &&
             config.model.isNotBlank()
-        if (preferLlm && llmReady) {
-            return runCatching {
+        val parsed = if (preferLlm && llmReady) {
+            runCatching {
                 llmReceiptClient.parseTransactions(config, text, null, source)
             }.getOrElse { ruleFallback() }
+        } else {
+            ruleFallback()
         }
-        return ruleFallback()
+        // 模型输出仍是不可信输入；营销短语不能因为被模型结构化后绕过采集前过滤。
+        return parsed?.filterNot { candidate ->
+            PaymentPrivacyFilter.isLikelyAdvertisement(
+                listOf(candidate.merchant, candidate.productName, candidate.note)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            )
+        }?.takeIf { it.isNotEmpty() }
     }
 
     private fun jsonStr(value: String): String {

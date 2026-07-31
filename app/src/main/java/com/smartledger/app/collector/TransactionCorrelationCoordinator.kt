@@ -126,10 +126,10 @@ class TransactionCorrelationCoordinator @Inject constructor(
 
     private suspend fun finalizeOne(first: PendingCapture, second: PendingCapture? = null) {
         val chosen = listOfNotNull(first, second).maxBy { it.parsed.confidence }
-        val expenseId = repository.ingestParsedExpense(chosen.parsed, chosen.rawId)
+        val result = repository.ingestParsedExpenseWithResult(chosen.parsed, chosen.rawId)
         listOfNotNull(first, second).filter { it.rawId != chosen.rawId }
-            .forEach { repository.markRawParsed(it.rawId, expenseId) }
-        postSuccessNotification(chosen.parsed)
+            .forEach { repository.markRawParsed(it.rawId, result.expenseId) }
+        if (result.isNew) postSuccessNotification(result.expenseId, chosen.parsed)
     }
 
     private fun merchantsClearlyMatch(a: String, b: String): Boolean =
@@ -161,7 +161,7 @@ class TransactionCorrelationCoordinator @Inject constructor(
         )
     }
 
-    private fun postSuccessNotification(expense: ParsedExpense) {
+    private fun postSuccessNotification(expenseId: String, expense: ParsedExpense) {
         val productHint = if (expense.productName.isBlank()) " · 可补充商品/服务" else ""
         val intent = Intent(context, MainActivity::class.java)
         val pending = android.app.PendingIntent.getActivity(
@@ -175,7 +175,7 @@ class TransactionCorrelationCoordinator @Inject constructor(
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
-        notifyIfAllowed(UUID.randomUUID().hashCode(), notification)
+        notifyIfAllowed(LedgerNotifications.entryNotificationId(expenseId), notification)
     }
 
     private fun postDecisionNotification(first: PendingCapture, second: PendingCapture) {

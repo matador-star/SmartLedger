@@ -18,7 +18,8 @@ object PaymentPrivacyFilter {
     private val ADVERTISEMENT_KEYWORDS = listOf(
         "立即领取", "点击领取", "免费领取", "新人专享", "开通会员",
         "邀请好友", "限时抢", "抽奖", "砍价", "领券", "去逛逛",
-        "下单立减", "红包雨", "广告", "推广"
+        "下单立减", "红包雨", "广告", "推广", "立即购买", "到手价",
+        "低至", "元起", "好物", "省钱攻略", "超省攻略"
     )
 
     private val ADVERTISEMENT_PATTERNS = listOf(
@@ -36,11 +37,9 @@ object PaymentPrivacyFilter {
         "疫苗", "核酸", "健康码"
     )
 
-    private val PAYMENT_HINTS = listOf(
+    private val TRANSACTION_HINTS = listOf(
         "支付", "付款", "收款", "转账", "到账", "入账", "扣款", "支出", "消费",
-        "退款", "还款", "充值", "提现", "红包", "余额", "账单",
-        "元", "¥", "￥", "金额", "成功支付", "交易", "刷卡", "代付",
-        "微信零钱", "支付宝", "云闪付", "花呗", "信用卡", "借记卡"
+        "退款", "还款", "充值", "提现", "刷卡", "代付", "交易成功", "交易完成"
     )
 
     /**
@@ -61,7 +60,7 @@ object PaymentPrivacyFilter {
         if (t.length < 4) return false
         if (isLikelyAdvertisement(t)) return false
         if (HARD_DROP.any { t.contains(it, ignoreCase = true) } &&
-            PAYMENT_HINTS.none { t.contains(it, ignoreCase = true) }
+            TRANSACTION_HINTS.none { t.contains(it, ignoreCase = true) }
         ) {
             return false
         }
@@ -70,7 +69,8 @@ object PaymentPrivacyFilter {
         ) {
             return false
         }
-        return PAYMENT_HINTS.any { t.contains(it, ignoreCase = true) }
+        // 金额、币种、余额或“账单”本身都不是动账证据，营销通知最常利用这些词误触发。
+        return TRANSACTION_HINTS.any { t.contains(it, ignoreCase = true) }
     }
 
     /**
