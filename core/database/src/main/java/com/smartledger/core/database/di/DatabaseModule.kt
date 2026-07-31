@@ -8,6 +8,8 @@ import com.smartledger.core.database.PaymentSourceSeed
 import com.smartledger.core.database.SmartLedgerDatabase
 import com.smartledger.core.database.dao.CategoryDao
 import com.smartledger.core.database.dao.ExpenseDao
+import com.smartledger.core.database.dao.DismissedExpenseDao
+import com.smartledger.core.database.dao.LlmRequestLogDao
 import com.smartledger.core.database.dao.MerchantRuleDao
 import com.smartledger.core.database.dao.PaymentSourceDao
 import com.smartledger.core.database.dao.RawTransactionDao
@@ -87,6 +89,15 @@ object DatabaseModule {
      */
     @Provides
     fun provideExpenseDao(db: SmartLedgerDatabase): ExpenseDao = db.expenseDao()
+
+    /** 提供用户删除记录 DAO。 @author liujunjie */
+    @Provides
+    fun provideDismissedExpenseDao(db: SmartLedgerDatabase): DismissedExpenseDao =
+        db.dismissedExpenseDao()
+
+    /** 提供大模型请求日志 DAO。 @author liujunjie */
+    @Provides
+    fun provideLlmRequestLogDao(db: SmartLedgerDatabase): LlmRequestLogDao = db.llmRequestLogDao()
 
     /**
      * 方法描述:提供 CategoryDao

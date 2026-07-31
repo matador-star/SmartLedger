@@ -4,8 +4,10 @@ import androidx.room.withTransaction
 import com.smartledger.core.common.time.DayRange
 import com.smartledger.core.database.dao.CategoryDao
 import com.smartledger.core.database.dao.ExpenseDao
+import com.smartledger.core.database.dao.DismissedExpenseDao
 import com.smartledger.core.database.dao.RawTransactionDao
 import com.smartledger.core.database.entity.RawTransactionEntity
+import com.smartledger.core.database.entity.DismissedExpenseEntity
 import com.smartledger.core.database.ingest.CategoryResolver
 import com.smartledger.core.database.ingest.DeduplicationHandler
 import com.smartledger.core.model.Category
@@ -44,9 +46,17 @@ class ExpenseRepository @Inject constructor(
     private val expenseDao: ExpenseDao,
     private val categoryDao: CategoryDao,
     private val rawTransactionDao: RawTransactionDao,
+    private val dismissedExpenseDao: DismissedExpenseDao,
     private val categoryResolver: CategoryResolver,
     private val deduplicationHandler: DeduplicationHandler
 ) {
+
+    /** 持久化结果用于区分真正新增与合并，避免重复发送“已入账”提醒。 @author liujunjie */
+    data class IngestResult(
+        val expenseId: String,
+        val isNew: Boolean,
+        val wasDismissed: Boolean = false
+    )
 
     /**
      * 方法描述:观察全部分类
@@ -211,7 +221,24 @@ class ExpenseRepository @Inject constructor(
      * 2026/7/20    liujunjie   v1.0.0      新增方法
      */
     suspend fun deleteExpense(id: String) {
-        expenseDao.deleteById(id)
+        database.withTransaction {
+            val expense = expenseDao.findById(id)
+            if (expense != null && expense.source in AUTO_CAPTURE_SOURCES) {
+                dismissedExpenseDao.upsert(
+                    DismissedExpenseEntity(
+                        expenseId = expense.id,
+                        amountFen = expense.amountFen,
+                        currency = expense.currency,
+                        merchantKey = merchantKey(expense.merchant),
+                        direction = expense.direction,
+                        transactionTime = expense.transactionTime,
+                        externalTxnId = expense.externalTxnId,
+                        dismissedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            expenseDao.deleteById(id)
+        }
     }
 
     /**
@@ -293,12 +320,34 @@ class ExpenseRepository @Inject constructor(
      */
     fun observeRawCount(): Flow<Int> = rawTransactionDao.observeCount()
 
+    /** 为本机清理预览提供账单和来源证据，不包含解密操作。 @author liujunjie */
+    suspend fun cleanupSnapshot(): Pair<List<com.smartledger.core.database.entity.ExpenseEntity>, List<RawTransactionEntity>> =
+        expenseDao.listAll() to rawTransactionDao.listAll()
+
+    /** 用户确认后在单个事务中删除明确误采记录并写入防恢复标记。 @author liujunjie */
+    suspend fun deleteConfirmedDirtyExpenses(ids: Collection<String>) {
+        database.withTransaction { ids.forEach { deleteExpense(it) } }
+    }
+
     suspend fun ingestParsedExpense(
         parsed: ParsedExpense,
         existingRawId: String? = null,
         categoryOverrideId: String? = null,
         allowFuzzyDedup: Boolean = true
-    ): String {
+    ): String = ingestParsedExpenseWithResult(
+        parsed = parsed,
+        existingRawId = existingRawId,
+        categoryOverrideId = categoryOverrideId,
+        allowFuzzyDedup = allowFuzzyDedup
+    ).expenseId
+
+    /** 返回是否新增；合并已有记录时不得再次对用户宣称“已入账”。 @author liujunjie */
+    suspend fun ingestParsedExpenseWithResult(
+        parsed: ParsedExpense,
+        existingRawId: String? = null,
+        categoryOverrideId: String? = null,
+        allowFuzzyDedup: Boolean = true
+    ): IngestResult {
         val rawId = existingRawId ?: run {
             val id = UUID.randomUUID().toString()
             rawTransactionDao.insert(
@@ -313,6 +362,26 @@ class ExpenseRepository @Inject constructor(
             )
             id
         }
+        if (parsed.source.name in AUTO_CAPTURE_SOURCES) {
+            val dismissed = parsed.externalTxnId?.takeIf { it.isNotBlank() }
+                ?.let { dismissedExpenseDao.findByExternalTxnId(it) }
+                ?: dismissedExpenseDao.findMatching(
+                    amountFen = parsed.amountFen,
+                    currency = parsed.currency,
+                    direction = parsed.direction.name,
+                    merchantKey = merchantKey(parsed.merchant),
+                    startInclusive = parsed.transactionTime - DISMISSED_MATCH_WINDOW_MS,
+                    endInclusive = parsed.transactionTime + DISMISSED_MATCH_WINDOW_MS
+                )
+            if (dismissed != null) {
+                rawTransactionDao.markParsed(rawId, dismissed.expenseId)
+                return IngestResult(
+                    expenseId = dismissed.expenseId,
+                    isNew = false,
+                    wasDismissed = true
+                )
+            }
+        }
         val categoryId = categoryOverrideId
             ?: categoryResolver.resolveCategory(parsed.merchant, parsed.categoryHint)
         val dedup = deduplicationHandler.deduplicate(
@@ -320,16 +389,23 @@ class ExpenseRepository @Inject constructor(
             categoryId = categoryId,
             findByExternalTxnId = { expenseDao.findByExternalTxnId(it) },
             findCandidates = { amount, start, end ->
-                if (allowFuzzyDedup) {
-                    expenseDao.findCandidatesForDedup(amount, start, end)
-                } else {
-                    emptyList()
+                when {
+                    allowFuzzyDedup -> expenseDao.findCandidatesForDedup(amount, start, end)
+                    parsed.source.name in FILE_IMPORT_SOURCES -> {
+                        expenseDao.findCandidatesForDedup(amount, start, end)
+                            .filter {
+                                it.source in AUTO_CAPTURE_SOURCES &&
+                                    kotlin.math.abs(it.transactionTime - parsed.transactionTime) <=
+                                    FILE_RECONCILIATION_WINDOW_MS
+                            }
+                    }
+                    else -> emptyList()
                 }
             }
         )
         expenseDao.upsert(dedup.expense)
         rawTransactionDao.markParsed(rawId, dedup.expense.id)
-        return dedup.expense.id
+        return IngestResult(expenseId = dedup.expense.id, isNew = !dedup.isMerge)
     }
 
     /**
@@ -361,6 +437,16 @@ class ExpenseRepository @Inject constructor(
     /** 将同一交易的补充采集样本关联到已入账账单。 */
     suspend fun markRawParsed(rawId: String, expenseId: String) {
         rawTransactionDao.markParsed(rawId, expenseId)
+    }
+
+    private fun merchantKey(value: String): String = value.lowercase()
+        .filter { it.isLetterOrDigit() }
+
+    private companion object {
+        val AUTO_CAPTURE_SOURCES = setOf("NOTIFICATION", "SMS", "ACCESSIBILITY")
+        val FILE_IMPORT_SOURCES = setOf("FILE_RULE", "FILE_LLM")
+        const val FILE_RECONCILIATION_WINDOW_MS = 15_000L
+        const val DISMISSED_MATCH_WINDOW_MS = 5 * 60 * 1000L
     }
 
     /**
@@ -410,7 +496,8 @@ class ExpenseRepository @Inject constructor(
         direction: TransactionDirection = TransactionDirection.EXPENSE,
         productName: String = "",
         payMethodId: String = payMethod.name,
-        payMethodLabel: String = payMethod.label
+        payMethodLabel: String = payMethod.label,
+        excludedFromStatistics: Boolean = false
     ) {
         val existing = expenseDao.findById(id) ?: return
         expenseDao.upsert(
@@ -428,6 +515,7 @@ class ExpenseRepository @Inject constructor(
                 direction = direction.name,
                 note = note.trim(),
                 transactionTime = transactionTime,
+                excludedFromStatistics = excludedFromStatistics,
                 confidence = 100
             )
         )

@@ -56,6 +56,9 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses ORDER BY transactionTime DESC")
     fun observeAll(): Flow<List<ExpenseEntity>>
 
+    @Query("SELECT * FROM expenses ORDER BY transactionTime DESC")
+    suspend fun listAll(): List<ExpenseEntity>
+
     /**
      * 方法描述:观察指定时间区间内的消费
      *
@@ -95,6 +98,7 @@ interface ExpenseDao {
         """
         SELECT COALESCE(SUM(COALESCE(convertedAmountFen, CASE WHEN currency = 'CNY' THEN amountFen ELSE 0 END)), 0) FROM expenses
         WHERE transactionTime >= :startInclusive AND transactionTime < :endExclusive
+          AND excludedFromStatistics = 0
         """
     )
     fun observeTotalFen(startInclusive: Long, endExclusive: Long): Flow<Long>
@@ -121,6 +125,7 @@ interface ExpenseDao {
         FROM expenses e
         LEFT JOIN categories c ON c.id = e.categoryId
         WHERE e.transactionTime >= :startInclusive AND e.transactionTime < :endExclusive
+          AND e.excludedFromStatistics = 0
         GROUP BY e.categoryId
         ORDER BY totalFen DESC
         """
@@ -144,6 +149,7 @@ interface ExpenseDao {
         """
         SELECT COUNT(*) FROM expenses
         WHERE transactionTime >= :startInclusive AND transactionTime < :endExclusive
+          AND excludedFromStatistics = 0
         """
     )
     fun observeCount(startInclusive: Long, endExclusive: Long): Flow<Int>
@@ -153,6 +159,7 @@ interface ExpenseDao {
         SELECT COALESCE(SUM(COALESCE(convertedAmountFen, CASE WHEN currency = 'CNY' THEN amountFen ELSE 0 END)), 0) FROM expenses
         WHERE transactionTime >= :startInclusive AND transactionTime < :endExclusive
           AND direction = :direction
+          AND excludedFromStatistics = 0
         """
     )
     fun observeTotalFenByDirection(
@@ -180,6 +187,7 @@ interface ExpenseDao {
         LEFT JOIN categories c ON c.id = e.categoryId
         WHERE e.transactionTime >= :startInclusive AND e.transactionTime < :endExclusive
           AND e.direction = :direction
+          AND e.excludedFromStatistics = 0
         GROUP BY e.categoryId
         ORDER BY totalFen DESC
         """

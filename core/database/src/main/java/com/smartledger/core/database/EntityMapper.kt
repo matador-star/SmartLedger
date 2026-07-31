@@ -67,7 +67,8 @@ object EntityMapper {
             confidence = entity.confidence,
             rawData = entity.rawData,
             externalTxnId = entity.externalTxnId,
-            note = entity.note
+            note = entity.note,
+            excludedFromStatistics = entity.excludedFromStatistics
         )
     }
 
@@ -106,7 +107,8 @@ object EntityMapper {
             rawData = expense.rawData,
             externalTxnId = expense.externalTxnId,
             note = expense.note,
-            mergedFromIds = null
+            mergedFromIds = null,
+            excludedFromStatistics = expense.excludedFromStatistics
         )
     }
 

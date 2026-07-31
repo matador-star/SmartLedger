@@ -37,9 +37,14 @@ data class Expense(
     val confidence: Int,
     val rawData: String = "",
     val externalTxnId: String? = null,
-    val note: String = ""
+    val note: String = "",
+    val excludedFromStatistics: Boolean = false
 ) {
-    /** 人民币统计口径；没有可靠汇率的外币不混入人民币合计。 @author liujunjie */
+    /** 人民币统计口径；用户排除的记录和无可靠汇率外币不混入合计。 @author liujunjie */
     val statisticsAmountFen: Long
-        get() = convertedAmountFen ?: if (currency == "CNY") amountFen else 0L
+        get() = if (excludedFromStatistics) {
+            0L
+        } else {
+            convertedAmountFen ?: if (currency == "CNY") amountFen else 0L
+        }
 }

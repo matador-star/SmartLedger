@@ -49,5 +49,6 @@ data class ExpenseEntity(
     val rawData: String,
     val externalTxnId: String?,
     val note: String,
-    val mergedFromIds: String?
+    val mergedFromIds: String?,
+    val excludedFromStatistics: Boolean = false
 )

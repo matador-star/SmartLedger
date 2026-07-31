@@ -4,11 +4,15 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.smartledger.core.database.dao.CategoryDao
 import com.smartledger.core.database.dao.ExpenseDao
+import com.smartledger.core.database.dao.DismissedExpenseDao
+import com.smartledger.core.database.dao.LlmRequestLogDao
 import com.smartledger.core.database.dao.MerchantRuleDao
 import com.smartledger.core.database.dao.PaymentSourceDao
 import com.smartledger.core.database.dao.RawTransactionDao
 import com.smartledger.core.database.entity.CategoryEntity
 import com.smartledger.core.database.entity.ExpenseEntity
+import com.smartledger.core.database.entity.DismissedExpenseEntity
+import com.smartledger.core.database.entity.LlmRequestLogEntity
 import com.smartledger.core.database.entity.MerchantRuleEntity
 import com.smartledger.core.database.entity.PaymentSourceEntity
 import com.smartledger.core.database.entity.RawTransactionEntity
@@ -37,9 +41,11 @@ import com.smartledger.core.database.entity.StatisticsCacheEntity
         MerchantRuleEntity::class,
         PaymentSourceEntity::class,
         RawTransactionEntity::class,
-        StatisticsCacheEntity::class
+        StatisticsCacheEntity::class,
+        DismissedExpenseEntity::class,
+        LlmRequestLogEntity::class
     ],
-    version = 6,
+    version = 9,
     exportSchema = false
 )
 abstract class SmartLedgerDatabase : RoomDatabase() {
@@ -48,4 +54,6 @@ abstract class SmartLedgerDatabase : RoomDatabase() {
     abstract fun merchantRuleDao(): MerchantRuleDao
     abstract fun rawTransactionDao(): RawTransactionDao
     abstract fun paymentSourceDao(): PaymentSourceDao
+    abstract fun dismissedExpenseDao(): DismissedExpenseDao
+    abstract fun llmRequestLogDao(): LlmRequestLogDao
 }

@@ -87,4 +87,8 @@ interface RawTransactionDao {
      */
     @Query("SELECT COUNT(*) FROM raw_transactions")
     fun observeCount(): Flow<Int>
+
+    /** 清理预览只读取来源与关联 ID，不解密正文。 @author liujunjie */
+    @Query("SELECT * FROM raw_transactions")
+    suspend fun listAll(): List<RawTransactionEntity>
 }

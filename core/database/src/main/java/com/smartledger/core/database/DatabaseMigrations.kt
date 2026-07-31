@@ -205,5 +205,166 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    /** v6→v7：保留用户删除自动账单的意图，阻止旧通知再次恢复。 @author liujunjie */
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS dismissed_expenses (
+                    expenseId TEXT NOT NULL PRIMARY KEY,
+                    amountFen INTEGER NOT NULL,
+                    currency TEXT NOT NULL,
+                    merchantKey TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    transactionTime INTEGER NOT NULL,
+                    externalTxnId TEXT,
+                    dismissedAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_dismissed_expenses_externalTxnId ON dismissed_expenses(externalTxnId)")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_dismissed_expenses_amountFen_currency_direction_transactionTime " +
+                    "ON dismissed_expenses(amountFen, currency, direction, transactionTime)"
+            )
+        }
+    }
+
+    /** v7→v8：增加加密的大模型请求审计日志。 @author liujunjie */
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS llm_request_logs (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    profileId TEXT NOT NULL,
+                    profileName TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    requestedAt INTEGER NOT NULL,
+                    durationMs INTEGER NOT NULL,
+                    success INTEGER NOT NULL,
+                    encryptedPrompt TEXT NOT NULL,
+                    encryptedResponse TEXT NOT NULL,
+                    encryptedError TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_llm_request_logs_requestedAt ON llm_request_logs(requestedAt)")
+        }
+    }
+
+    /** v8→v9：账单可保留但由用户排除出收支统计。 @author liujunjie */
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE expenses ADD COLUMN excludedFromStatistics INTEGER NOT NULL DEFAULT 0"
+            )
+            // PURCHASE/FEE 在领域规则中必为支出，修复旧模型曾覆盖方向产生的明确误判。
+            db.execSQL(
+                "UPDATE expenses SET direction = 'EXPENSE' " +
+                    "WHERE direction = 'INCOME' AND transactionType IN ('PURCHASE', 'FEE')"
+            )
+            db.execSQL(
+                """
+                CREATE TEMP TABLE v9_file_auto_duplicates AS
+                SELECT auto.id AS duplicateId,
+                       (
+                           SELECT file.id FROM expenses file
+                           WHERE file.source IN ('FILE_RULE', 'FILE_LLM')
+                             AND file.amountFen = auto.amountFen
+                             AND file.currency = auto.currency
+                             AND file.direction = auto.direction
+                             AND ABS(file.transactionTime - auto.transactionTime) <= 15000
+                           ORDER BY file.createTime ASC, file.id ASC
+                           LIMIT 1
+                       ) AS keeperId
+                FROM expenses auto
+                WHERE auto.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                  AND EXISTS (
+                      SELECT 1 FROM expenses file
+                      WHERE file.source IN ('FILE_RULE', 'FILE_LLM')
+                        AND file.amountFen = auto.amountFen
+                        AND file.currency = auto.currency
+                        AND file.direction = auto.direction
+                        AND ABS(file.transactionTime - auto.transactionTime) <= 15000
+                  )
+                """.trimIndent()
+            )
+            rebindAndDeleteDuplicates(db, "v9_file_auto_duplicates")
+
+            db.execSQL(
+                """
+                CREATE TEMP TABLE v9_auto_duplicates AS
+                SELECT later.id AS duplicateId,
+                       (
+                           SELECT first.id FROM expenses first
+                           WHERE first.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                             AND first.amountFen = later.amountFen
+                             AND first.currency = later.currency
+                             AND first.direction = later.direction
+                             AND ABS(first.transactionTime - later.transactionTime) <= 15000
+                             AND (first.createTime < later.createTime OR
+                                  (first.createTime = later.createTime AND first.id < later.id))
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM expenses prior
+                                 WHERE prior.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                                   AND prior.amountFen = first.amountFen
+                                   AND prior.currency = first.currency
+                                   AND prior.direction = first.direction
+                                   AND ABS(prior.transactionTime - first.transactionTime) <= 15000
+                                   AND (prior.createTime < first.createTime OR
+                                        (prior.createTime = first.createTime AND prior.id < first.id))
+                             )
+                           ORDER BY first.createTime ASC, first.id ASC
+                           LIMIT 1
+                       ) AS keeperId
+                FROM expenses later
+                WHERE later.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                  AND EXISTS (
+                      SELECT 1 FROM expenses first
+                      WHERE first.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                        AND first.amountFen = later.amountFen
+                        AND first.currency = later.currency
+                        AND first.direction = later.direction
+                        AND ABS(first.transactionTime - later.transactionTime) <= 15000
+                        AND (first.createTime < later.createTime OR
+                             (first.createTime = later.createTime AND first.id < later.id))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM expenses prior
+                            WHERE prior.source IN ('NOTIFICATION', 'SMS', 'ACCESSIBILITY')
+                              AND prior.amountFen = first.amountFen
+                              AND prior.currency = first.currency
+                              AND prior.direction = first.direction
+                              AND ABS(prior.transactionTime - first.transactionTime) <= 15000
+                              AND (prior.createTime < first.createTime OR
+                                   (prior.createTime = first.createTime AND prior.id < first.id))
+                        )
+                  )
+                """.trimIndent()
+            )
+            rebindAndDeleteDuplicates(db, "v9_auto_duplicates")
+        }
+    }
+
+    /** 将重复账单的原始证据改绑到保留项后删除副本。 @author liujunjie */
+    private fun rebindAndDeleteDuplicates(db: SupportSQLiteDatabase, tableName: String) {
+        db.execSQL(
+            """
+            UPDATE raw_transactions
+            SET expenseId = (
+                SELECT keeperId FROM $tableName
+                WHERE duplicateId = raw_transactions.expenseId LIMIT 1
+            )
+            WHERE expenseId IN (SELECT duplicateId FROM $tableName)
+            """.trimIndent()
+        )
+        db.execSQL("DELETE FROM expenses WHERE id IN (SELECT duplicateId FROM $tableName)")
+        db.execSQL("DROP TABLE $tableName")
+    }
+
+    val ALL = arrayOf(
+        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+        MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+    )
 }
